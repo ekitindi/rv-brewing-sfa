@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
 import { requireAuth, AuthedRequest } from "../middleware/auth";
@@ -6,6 +7,14 @@ import { asyncHandler, HttpError } from "../middleware/errorHandler";
 
 export const visitsRouter = Router();
 visitsRouter.use(requireAuth);
+
+const listVisitsQuerySchema = z.object({
+  repId: z.string().uuid().optional(),
+  outletId: z.string().uuid().optional(),
+  from: z.string().datetime().optional(),
+  to: z.string().datetime().optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(100),
+});
 
 const competitorObsSchema = z.object({
   competitorBrand: z.string().trim().min(1),
@@ -105,22 +114,72 @@ visitsRouter.post(
 visitsRouter.get(
   "/",
   asyncHandler(async (req: AuthedRequest, res) => {
+    const query = listVisitsQuerySchema.parse(req.query);
     const { role, id, regionId } = req.user!;
-    const where =
+
+    const scopeWhere: Prisma.VisitWhereInput =
       role === "rep"
         ? { repId: id }
         : role === "regional_manager"
-        ? { outlet: { territory: { regionId } } }
+        ? { outlet: { territory: { regionId: regionId ?? "__none__" } } }
         : role === "national_manager" || role === "csuite" || role === "admin"
         ? {}
         : { repId: id };
 
+    const dateFilter: Prisma.DateTimeFilter | undefined =
+      query.from || query.to
+        ? {
+            ...(query.from ? { gte: new Date(query.from) } : {}),
+            ...(query.to ? { lte: new Date(query.to) } : {}),
+          }
+        : undefined;
+
+    const where: Prisma.VisitWhereInput = {
+      ...scopeWhere,
+      ...(query.repId && role !== "rep" ? { repId: query.repId } : {}),
+      ...(query.outletId ? { outletId: query.outletId } : {}),
+      ...(dateFilter ? { visitDatetime: dateFilter } : {}),
+    };
+
     const visits = await prisma.visit.findMany({
       where,
       orderBy: { visitDatetime: "desc" },
-      take: 100,
+      take: query.limit,
       include: { outlet: true, deliveries: true },
     });
     return res.json(visits);
+  })
+);
+
+visitsRouter.get(
+  "/:id",
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const visit = await prisma.visit.findUnique({
+      where: { id: req.params.id },
+      include: {
+        outlet: { include: { territory: true } },
+        competitorObs: true,
+        shareOfShelf: true,
+        deliveries: { include: { sku: true } },
+      },
+    });
+
+    if (!visit) {
+      throw new HttpError(404, "Visit not found");
+    }
+
+    const { role, id, regionId } = req.user!;
+    const allowed =
+      role === "national_manager" ||
+      role === "csuite" ||
+      role === "admin" ||
+      (role === "rep" && visit.repId === id) ||
+      (role === "regional_manager" && visit.outlet.territory.regionId === regionId);
+
+    if (!allowed) {
+      throw new HttpError(403, "Insufficient permissions");
+    }
+
+    return res.json(visit);
   })
 );

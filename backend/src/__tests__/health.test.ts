@@ -15,4 +15,12 @@ describe("API smoke tests", () => {
     expect(res.status).toBe(401);
     expect(res.body).toHaveProperty("error");
   });
+
+  it("GET /docs.json returns OpenAPI 3.0.3 spec", async () => {
+    const res = await request(app).get("/docs.json");
+    expect(res.status).toBe(200);
+    expect(res.body.openapi).toBe("3.0.3");
+    expect(res.body.paths).toHaveProperty("/auth/login");
+    expect(res.body.paths).toHaveProperty("/reports/summary");
+  });
 });

@@ -1,0 +1,478 @@
+import bcrypt from "bcrypt";
+import jwt from "jsonwebtoken";
+import request from "supertest";
+import { env } from "../config/env";
+import { createApp } from "../app";
+import { prisma } from "../lib/prisma";
+
+jest.mock("../lib/prisma", () => ({
+  prisma: {
+    $transaction: jest.fn(),
+    user: {
+      findUnique: jest.fn(),
+      findFirst: jest.fn(),
+      findMany: jest.fn(),
+      create: jest.fn(),
+      upsert: jest.fn(),
+      update: jest.fn(),
+    },
+    refreshToken: {
+      create: jest.fn(),
+      findUnique: jest.fn(),
+      update: jest.fn(),
+      updateMany: jest.fn(),
+    },
+    region: {
+      findUnique: jest.fn(),
+      findMany: jest.fn(),
+      create: jest.fn(),
+    },
+    territory: {
+      findUnique: jest.fn(),
+      create: jest.fn(),
+    },
+    sKU: {
+      findMany: jest.fn(),
+      upsert: jest.fn(),
+      create: jest.fn(),
+      update: jest.fn(),
+    },
+    outlet: {
+      findMany: jest.fn(),
+      findUnique: jest.fn(),
+      findFirst: jest.fn(),
+      create: jest.fn(),
+      update: jest.fn(),
+    },
+    visit: {
+      findMany: jest.fn(),
+      findUnique: jest.fn(),
+      create: jest.fn(),
+    },
+    deliverySKU: {
+      create: jest.fn(),
+    },
+    collection: {
+      findMany: jest.fn(),
+      create: jest.fn(),
+    },
+    target: {
+      findMany: jest.fn(),
+      findUnique: jest.fn(),
+      upsert: jest.fn(),
+      create: jest.fn(),
+      update: jest.fn(),
+      delete: jest.fn(),
+    },
+  },
+}));
+
+const mockPrisma = prisma as unknown as {
+  $transaction: jest.Mock;
+  user: Record<string, jest.Mock>;
+  refreshToken: Record<string, jest.Mock>;
+  region: Record<string, jest.Mock>;
+  territory: Record<string, jest.Mock>;
+  sKU: Record<string, jest.Mock>;
+  outlet: Record<string, jest.Mock>;
+  visit: Record<string, jest.Mock>;
+  deliverySKU: Record<string, jest.Mock>;
+  collection: Record<string, jest.Mock>;
+  target: Record<string, jest.Mock>;
+};
+
+function makeToken(payload: {
+  id: string;
+  role: string;
+  regionId?: string;
+  territoryId?: string;
+}) {
+  return jwt.sign(payload, env.JWT_SECRET, { expiresIn: "1h" });
+}
+
+const ADMIN_ID = "11111111-1111-4111-8111-111111111111";
+const REP_ID = "22222222-2222-4222-8222-222222222222";
+const OTHER_REP_ID = "33333333-3333-4333-8333-333333333333";
+const REGION_A_ID = "44444444-4444-4444-8444-444444444444";
+const REGION_B_ID = "55555555-5555-4555-8555-555555555555";
+const TERRITORY_ID = "66666666-6666-4666-8666-666666666666";
+const OUTLET_ID = "77777777-7777-4777-8777-777777777777";
+const SKU_ID = "88888888-8888-4888-8888-888888888888";
+
+describe("Phase 1 API endpoints", () => {
+  const app = createApp();
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  describe("Auth flow (/auth)", () => {
+    it("logs in, rotates refresh token, and logs out", async () => {
+      const passwordHash = await bcrypt.hash("secret1234", 4);
+      const userRecord = {
+        id: ADMIN_ID,
+        name: "System Admin",
+        phone: "0700000000",
+        email: "admin@rvbrewing.local",
+        passwordHash,
+        role: "admin",
+        regionId: null,
+        territoryId: null,
+        active: true,
+      };
+
+      mockPrisma.user.findUnique.mockResolvedValueOnce(userRecord);
+      mockPrisma.refreshToken.create.mockResolvedValueOnce({ id: "rt-1" });
+
+      const loginRes = await request(app)
+        .post("/auth/login")
+        .send({ phone: "0700000000", password: "secret1234" });
+
+      expect(loginRes.status).toBe(200);
+      expect(loginRes.body.token).toBeTruthy();
+      expect(loginRes.body.refreshToken).toBeTruthy();
+      expect(loginRes.body.user.passwordHash).toBeUndefined();
+
+      mockPrisma.refreshToken.findUnique.mockResolvedValueOnce({
+        id: "rt-1",
+        userId: ADMIN_ID,
+        expiresAt: new Date(Date.now() + 60_000),
+        revokedAt: null,
+        user: userRecord,
+      });
+      mockPrisma.$transaction.mockResolvedValueOnce([{}, {}]);
+
+      const refreshRes = await request(app)
+        .post("/auth/refresh")
+        .send({ refreshToken: loginRes.body.refreshToken });
+
+      expect(refreshRes.status).toBe(200);
+      expect(refreshRes.body.token).toBeTruthy();
+      expect(refreshRes.body.refreshToken).toBeTruthy();
+      expect(refreshRes.body.refreshToken).not.toBe(loginRes.body.refreshToken);
+
+      mockPrisma.refreshToken.findUnique.mockResolvedValueOnce({
+        id: "rt-1",
+        userId: ADMIN_ID,
+        expiresAt: new Date(Date.now() + 60_000),
+        revokedAt: new Date(),
+        user: userRecord,
+      });
+
+      const revokedRes = await request(app)
+        .post("/auth/refresh")
+        .send({ refreshToken: "revoked-token" });
+      expect(revokedRes.status).toBe(401);
+
+      mockPrisma.refreshToken.updateMany.mockResolvedValueOnce({ count: 1 });
+      const logoutRes = await request(app)
+        .post("/auth/logout")
+        .send({ refreshToken: refreshRes.body.refreshToken });
+      expect(logoutRes.status).toBe(204);
+    });
+
+    it("GET /auth/me returns profile without passwordHash", async () => {
+      mockPrisma.user.findUnique.mockResolvedValueOnce({
+        id: REP_ID,
+        name: "Field Rep",
+        phone: "0711111111",
+        email: null,
+        role: "rep",
+        regionId: REGION_A_ID,
+        territoryId: TERRITORY_ID,
+        active: true,
+        externalId: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+      const token = makeToken({ id: REP_ID, role: "rep", regionId: REGION_A_ID });
+      const res = await request(app)
+        .get("/auth/me")
+        .set("Authorization", `Bearer ${token}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.id).toBe(REP_ID);
+      expect(res.body.passwordHash).toBeUndefined();
+    });
+  });
+
+  describe("Users (/users)", () => {
+    it("allows admin to create user without returning passwordHash and blocks rep", async () => {
+      const repToken = makeToken({ id: REP_ID, role: "rep" });
+      const forbiddenRes = await request(app)
+        .post("/users")
+        .set("Authorization", `Bearer ${repToken}`)
+        .send({
+          name: "New Rep",
+          phone: "0722222222",
+          password: "password123",
+          role: "rep",
+        });
+      expect(forbiddenRes.status).toBe(403);
+
+      mockPrisma.user.create.mockResolvedValueOnce({
+        id: OTHER_REP_ID,
+        name: "New Rep",
+        phone: "0722222222",
+        email: null,
+        role: "rep",
+        externalId: null,
+        regionId: REGION_A_ID,
+        territoryId: TERRITORY_ID,
+        active: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+      const adminToken = makeToken({ id: ADMIN_ID, role: "admin" });
+      const createRes = await request(app)
+        .post("/users")
+        .set("Authorization", `Bearer ${adminToken}`)
+        .send({
+          name: "New Rep",
+          phone: "0722222222",
+          password: "password123",
+          role: "rep",
+          regionId: REGION_A_ID,
+          territoryId: TERRITORY_ID,
+        });
+
+      expect(createRes.status).toBe(201);
+      expect(createRes.body.id).toBe(OTHER_REP_ID);
+      expect(createRes.body.passwordHash).toBeUndefined();
+    });
+  });
+
+  describe("Outlets (/outlets)", () => {
+    it("returns nearby outlets sorted by distance and enforces RBAC on :id", async () => {
+      const repToken = makeToken({ id: REP_ID, role: "rep" });
+
+      mockPrisma.outlet.findMany.mockResolvedValueOnce([
+        {
+          id: OUTLET_ID,
+          name: "Far Outlet",
+          latitude: -1.35,
+          longitude: 36.9,
+          assignedRepId: REP_ID,
+          territoryId: TERRITORY_ID,
+          status: "active",
+        },
+        {
+          id: "99999999-9999-4999-8999-999999999999",
+          name: "Near Outlet",
+          latitude: -1.287,
+          longitude: 36.818,
+          assignedRepId: REP_ID,
+          territoryId: TERRITORY_ID,
+          status: "active",
+        },
+      ]);
+
+      const nearbyRes = await request(app)
+        .get("/outlets/nearby?lat=-1.286389&lng=36.817223&radiusKm=3")
+        .set("Authorization", `Bearer ${repToken}`);
+
+      expect(nearbyRes.status).toBe(200);
+      expect(nearbyRes.body).toHaveLength(1);
+      expect(nearbyRes.body[0].name).toBe("Near Outlet");
+      expect(nearbyRes.body[0].distanceKm).toBeLessThan(1);
+
+      mockPrisma.outlet.findUnique.mockResolvedValueOnce({
+        id: OUTLET_ID,
+        name: "Another Rep Outlet",
+        assignedRepId: OTHER_REP_ID,
+        territoryId: TERRITORY_ID,
+        territory: { id: TERRITORY_ID, regionId: REGION_A_ID },
+      });
+
+      const forbiddenOutlet = await request(app)
+        .get(`/outlets/${OUTLET_ID}`)
+        .set("Authorization", `Bearer ${repToken}`);
+      expect(forbiddenOutlet.status).toBe(403);
+    });
+  });
+
+  describe("Visits (/visits)", () => {
+    it("computes lineTotal from DB SKU unitPrice and rejects unknown SKUs", async () => {
+      const repToken = makeToken({ id: REP_ID, role: "rep" });
+
+      mockPrisma.sKU.findMany.mockResolvedValueOnce([]);
+      const badSkuRes = await request(app)
+        .post("/visits")
+        .set("Authorization", `Bearer ${repToken}`)
+        .send({
+          outletId: OUTLET_ID,
+          deliveries: [{ skuId: SKU_ID, boxesDelivered: 2 }],
+        });
+      expect(badSkuRes.status).toBe(400);
+
+      mockPrisma.sKU.findMany.mockResolvedValueOnce([{ id: SKU_ID, unitPrice: "1200.00" }]);
+      mockPrisma.visit.create.mockResolvedValueOnce({
+        id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        outletId: OUTLET_ID,
+        repId: REP_ID,
+        competitorObs: [],
+        shareOfShelf: null,
+        deliveries: [
+          {
+            skuId: SKU_ID,
+            boxesDelivered: 3,
+            unitValue: 1200,
+            lineTotal: 3600,
+          },
+        ],
+      });
+
+      const okRes = await request(app)
+        .post("/visits")
+        .set("Authorization", `Bearer ${repToken}`)
+        .send({
+          outletId: OUTLET_ID,
+          deliveries: [{ skuId: SKU_ID, boxesDelivered: 3 }],
+        });
+
+      expect(okRes.status).toBe(201);
+      expect(mockPrisma.visit.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            deliveries: {
+              create: [
+                expect.objectContaining({
+                  skuId: SKU_ID,
+                  unitValue: 1200,
+                  lineTotal: 3600,
+                }),
+              ],
+            },
+          }),
+        })
+      );
+    });
+  });
+
+  describe("Targets & Reports (/targets, /reports)", () => {
+    it("enforces regional manager region scoping on POST /targets", async () => {
+      const rmToken = makeToken({
+        id: ADMIN_ID,
+        role: "regional_manager",
+        regionId: REGION_A_ID,
+      });
+
+      const res = await request(app)
+        .post("/targets")
+        .set("Authorization", `Bearer ${rmToken}`)
+        .send({
+          regionId: REGION_B_ID,
+          year: 2026,
+          month: 12,
+          salesTarget: 100000,
+        });
+
+      expect(res.status).toBe(403);
+    });
+
+    it("computes MTD/QTD/YTD summary and scopes achievement by rep", async () => {
+      const repToken = makeToken({ id: REP_ID, role: "rep" });
+
+      mockPrisma.target.findMany
+        .mockResolvedValueOnce([
+          {
+            year: 2026,
+            month: 1,
+            salesTarget: "1000",
+            salesActual: "800",
+            collectionTarget: "1000",
+            collectionActual: "600",
+          },
+          {
+            year: 2026,
+            month: 2,
+            salesTarget: "2000",
+            salesActual: "2000",
+            collectionTarget: "2000",
+            collectionActual: "1800",
+          },
+        ])
+        .mockResolvedValueOnce([
+          {
+            year: 2025,
+            month: 12,
+            salesTarget: "1500",
+            salesActual: "1400",
+            collectionTarget: null,
+            collectionActual: "0",
+          },
+        ]);
+
+      const summaryRes = await request(app)
+        .get("/reports/summary?year=2026&month=2")
+        .set("Authorization", `Bearer ${repToken}`);
+
+      expect(summaryRes.status).toBe(200);
+      expect(summaryRes.body.quarter).toBe("Q1");
+      expect(summaryRes.body.baselinePeriod).toEqual({
+        year: 2025,
+        month: 12,
+        salesActual: 1400,
+      });
+      expect(summaryRes.body.mtd.salesActual).toBe(2000);
+      expect(summaryRes.body.qtd.salesActual).toBe(2800);
+      expect(summaryRes.body.collectionActionTier).toBe("maintain");
+      expect(mockPrisma.target.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ repId: REP_ID }),
+        })
+      );
+    });
+  });
+
+  describe("Legacy Import (/import/legacy-data)", () => {
+    it("blocks non-admin and imports rows for admin", async () => {
+      const repToken = makeToken({ id: REP_ID, role: "rep" });
+      const forbidden = await request(app)
+        .post("/import/legacy-data")
+        .set("Authorization", `Bearer ${repToken}`)
+        .send({ repData: [{ Rep: "Jane", Year: 2026, Month: 1 }] });
+      expect(forbidden.status).toBe(403);
+
+      mockPrisma.region.findUnique.mockResolvedValueOnce(null);
+      mockPrisma.region.create.mockResolvedValueOnce({ id: REGION_A_ID, name: "Central" });
+      mockPrisma.territory.findUnique.mockResolvedValueOnce(null);
+      mockPrisma.territory.create.mockResolvedValueOnce({ id: TERRITORY_ID, name: "Nairobi" });
+      mockPrisma.user.findFirst.mockResolvedValueOnce(null);
+      mockPrisma.user.upsert.mockResolvedValueOnce({ id: REP_ID, name: "Jane" });
+      mockPrisma.target.upsert.mockResolvedValueOnce({ id: "t-1" });
+      mockPrisma.sKU.upsert.mockResolvedValueOnce({ id: SKU_ID, name: "SUPA #2" });
+
+      const adminToken = makeToken({ id: ADMIN_ID, role: "admin" });
+      const res = await request(app)
+        .post("/import/legacy-data")
+        .set("Authorization", `Bearer ${adminToken}`)
+        .send({
+          repData: [
+            {
+              Region: "Central",
+              Territory: "Nairobi",
+              Rep: "Jane",
+              Year: 2026,
+              Month: 1,
+              Sales_Target: 50000,
+              Sales_Actual: 45000,
+            },
+          ],
+          skuData: [{ SKU: "SUPA #2", Unit_Price: 1200 }],
+        });
+
+      expect(res.status).toBe(201);
+      expect(res.body).toEqual({
+        regionsCreated: 1,
+        territoriesCreated: 1,
+        repsCreated: 1,
+        targetsImported: 1,
+        skuVolumesImported: 1,
+        collectionsImported: 0,
+      });
+    });
+  });
+});

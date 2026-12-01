@@ -1,0 +1,343 @@
+export const openApiSpec = {
+  openapi: "3.0.3",
+  info: {
+    title: "RV Brewing SFA API",
+    version: "0.1.0",
+    description:
+      "REST API for the RV Brewing Sales Force Automation (SFA) platform — field capture, reporting, legacy import, and Odoo ERP readiness.",
+  },
+  servers: [
+    { url: "http://localhost:4000", description: "Local development" },
+    { url: "/api", description: "Nginx reverse proxy" },
+  ],
+  components: {
+    securitySchemes: {
+      bearerAuth: {
+        type: "http",
+        scheme: "bearer",
+        bearerFormat: "JWT",
+      },
+    },
+  },
+  security: [{ bearerAuth: [] }],
+  paths: {
+    "/health": {
+      get: {
+        tags: ["System"],
+        summary: "Health check",
+        security: [],
+        responses: { "200": { description: "Service healthy" } },
+      },
+    },
+    "/auth/login": {
+      post: {
+        tags: ["Auth"],
+        summary: "Sign in with phone and password",
+        security: [],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["phone", "password"],
+                properties: {
+                  phone: { type: "string", example: "0700000000" },
+                  password: { type: "string", example: "changeme123" },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          "200": { description: "Returns access JWT, refreshToken, and user" },
+          "401": { description: "Invalid credentials" },
+        },
+      },
+    },
+    "/auth/refresh": {
+      post: {
+        tags: ["Auth"],
+        summary: "Rotate refresh token and issue a new access JWT",
+        security: [],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["refreshToken"],
+                properties: { refreshToken: { type: "string" } },
+              },
+            },
+          },
+        },
+        responses: {
+          "200": { description: "New access JWT and rotated refreshToken" },
+          "401": { description: "Invalid, expired, or revoked refresh token" },
+        },
+      },
+    },
+    "/auth/logout": {
+      post: {
+        tags: ["Auth"],
+        summary: "Revoke a refresh token",
+        security: [],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["refreshToken"],
+                properties: { refreshToken: { type: "string" } },
+              },
+            },
+          },
+        },
+        responses: { "204": { description: "Logged out" } },
+      },
+    },
+    "/auth/me": {
+      get: {
+        tags: ["Auth"],
+        summary: "Get the currently authenticated user profile",
+        responses: { "200": { description: "User profile" } },
+      },
+    },
+    "/users": {
+      get: {
+        tags: ["Users"],
+        summary: "List users (managers/admins; regional managers scoped to region)",
+        parameters: [
+          { name: "role", in: "query", schema: { type: "string" } },
+          { name: "active", in: "query", schema: { type: "boolean" } },
+        ],
+        responses: { "200": { description: "Array of users" } },
+      },
+      post: {
+        tags: ["Users"],
+        summary: "Create a user (admin only)",
+        responses: { "201": { description: "Created user" } },
+      },
+    },
+    "/users/{id}": {
+      patch: {
+        tags: ["Users"],
+        summary: "Update a user or reset password (admin only)",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+        responses: { "200": { description: "Updated user" } },
+      },
+      delete: {
+        tags: ["Users"],
+        summary: "Soft-disable a user (admin only)",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+        responses: { "200": { description: "User deactivated" } },
+      },
+    },
+    "/regions": {
+      get: {
+        tags: ["Regions"],
+        summary: "List all regions with territories",
+        responses: { "200": { description: "Array of regions" } },
+      },
+      post: {
+        tags: ["Regions"],
+        summary: "Create a region (admin only)",
+        responses: { "201": { description: "Created region" } },
+      },
+    },
+    "/regions/{regionId}/territories": {
+      post: {
+        tags: ["Regions"],
+        summary: "Create a territory within a region (admin only)",
+        parameters: [{ name: "regionId", in: "path", required: true, schema: { type: "string" } }],
+        responses: { "201": { description: "Created territory" } },
+      },
+    },
+    "/skus": {
+      get: {
+        tags: ["SKUs"],
+        summary: "List active SKUs",
+        parameters: [{ name: "includeInactive", in: "query", schema: { type: "boolean" } }],
+        responses: { "200": { description: "Array of SKUs" } },
+      },
+      post: {
+        tags: ["SKUs"],
+        summary: "Create a SKU (admin / national_manager)",
+        responses: { "201": { description: "Created SKU" } },
+      },
+    },
+    "/skus/{id}": {
+      patch: {
+        tags: ["SKUs"],
+        summary: "Update a SKU (admin / national_manager)",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+        responses: { "200": { description: "Updated SKU" } },
+      },
+    },
+    "/outlets": {
+      get: {
+        tags: ["Outlets"],
+        summary: "List role-scoped outlets with optional filters",
+        parameters: [
+          { name: "status", in: "query", schema: { type: "string" } },
+          { name: "outletType", in: "query", schema: { type: "string" } },
+          { name: "territoryId", in: "query", schema: { type: "string" } },
+          { name: "search", in: "query", schema: { type: "string" } },
+        ],
+        responses: { "200": { description: "Array of outlets" } },
+      },
+      post: {
+        tags: ["Outlets"],
+        summary: "Create an outlet",
+        responses: { "201": { description: "Created outlet" } },
+      },
+    },
+    "/outlets/nearby": {
+      get: {
+        tags: ["Outlets"],
+        summary: "Find active outlets within radiusKm of (lat, lng)",
+        parameters: [
+          { name: "lat", in: "query", required: true, schema: { type: "number" } },
+          { name: "lng", in: "query", required: true, schema: { type: "number" } },
+          { name: "radiusKm", in: "query", schema: { type: "number", default: 5 } },
+        ],
+        responses: { "200": { description: "Outlets sorted by distanceKm" } },
+      },
+    },
+    "/outlets/{id}": {
+      get: {
+        tags: ["Outlets"],
+        summary: "Get an outlet by ID (RBAC-checked)",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+        responses: { "200": { description: "Outlet details" } },
+      },
+      patch: {
+        tags: ["Outlets"],
+        summary: "Update an outlet (RBAC-checked)",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+        responses: { "200": { description: "Updated outlet" } },
+      },
+    },
+    "/visits": {
+      get: {
+        tags: ["Visits"],
+        summary: "List visits with role scoping and filters",
+        parameters: [
+          { name: "repId", in: "query", schema: { type: "string" } },
+          { name: "outletId", in: "query", schema: { type: "string" } },
+          { name: "from", in: "query", schema: { type: "string", format: "date-time" } },
+          { name: "to", in: "query", schema: { type: "string", format: "date-time" } },
+          { name: "limit", in: "query", schema: { type: "integer", default: 100 } },
+        ],
+        responses: { "200": { description: "Array of visits" } },
+      },
+      post: {
+        tags: ["Visits"],
+        summary: "Create a visit with nested competitor obs, share-of-shelf, and deliveries",
+        responses: { "201": { description: "Created visit" } },
+      },
+    },
+    "/visits/{id}": {
+      get: {
+        tags: ["Visits"],
+        summary: "Get visit details by ID (RBAC-checked)",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+        responses: { "200": { description: "Visit details" } },
+      },
+    },
+    "/collections": {
+      get: {
+        tags: ["Collections"],
+        summary: "List payment collections with role scoping and filters",
+        responses: { "200": { description: "Array of collections" } },
+      },
+      post: {
+        tags: ["Collections"],
+        summary: "Record a payment collection",
+        responses: { "201": { description: "Created collection" } },
+      },
+    },
+    "/collections/summary": {
+      get: {
+        tags: ["Collections"],
+        summary: "Aggregate collections, breakdown by method, and action tier",
+        parameters: [
+          { name: "year", in: "query", schema: { type: "integer" } },
+          { name: "month", in: "query", schema: { type: "integer" } },
+          { name: "from", in: "query", schema: { type: "string", format: "date-time" } },
+          { name: "to", in: "query", schema: { type: "string", format: "date-time" } },
+        ],
+        responses: { "200": { description: "Collection summary" } },
+      },
+    },
+    "/targets": {
+      get: {
+        tags: ["Targets"],
+        summary: "List role-scoped monthly targets",
+        responses: { "200": { description: "Array of targets" } },
+      },
+      post: {
+        tags: ["Targets"],
+        summary: "Create or upsert a monthly target (managers/admins)",
+        responses: { "201": { description: "Created/upserted target" } },
+      },
+    },
+    "/targets/{id}": {
+      patch: {
+        tags: ["Targets"],
+        summary: "Update a target (managers/admins)",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+        responses: { "200": { description: "Updated target" } },
+      },
+      delete: {
+        tags: ["Targets"],
+        summary: "Delete a target (admin / national_manager)",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+        responses: { "204": { description: "Deleted" } },
+      },
+    },
+    "/reports/achievement": {
+      get: {
+        tags: ["Reports"],
+        summary: "Live MTD achievement per rep for a month",
+        parameters: [
+          { name: "year", in: "query", schema: { type: "integer" } },
+          { name: "month", in: "query", schema: { type: "integer" } },
+        ],
+        responses: { "200": { description: "Achievement rows" } },
+      },
+    },
+    "/reports/summary": {
+      get: {
+        tags: ["Reports"],
+        summary: "Live MTD, QTD, YTD and QTD baseline summary",
+        parameters: [
+          { name: "year", in: "query", schema: { type: "integer" } },
+          { name: "month", in: "query", schema: { type: "integer" } },
+        ],
+        responses: { "200": { description: "Period rollup summary" } },
+      },
+    },
+    "/reports/churn": {
+      get: {
+        tags: ["Reports"],
+        summary: "Rolling 3-month distributor/outlet activity and churn status",
+        parameters: [
+          { name: "year", in: "query", schema: { type: "integer" } },
+          { name: "month", in: "query", schema: { type: "integer" } },
+          { name: "activeThreshold", in: "query", schema: { type: "integer", default: 2 } },
+        ],
+        responses: { "200": { description: "Outlet activity rollup" } },
+      },
+    },
+    "/import/legacy-data": {
+      post: {
+        tags: ["Import"],
+        summary: "Import historical master_sales_data.xlsx sheets (admin only)",
+        responses: { "201": { description: "Import summary counts" } },
+      },
+    },
+  },
+} as const;

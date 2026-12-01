@@ -105,38 +105,32 @@ script for this).
 ## 3. Phased task list
 
 ### Phase 0 — Foundations (1–2 weeks)
-1. Create private GitHub repository `rv-brewing-sfa` (done as part of this deliverable
-   — see §5 below for the actual repo scaffold).
-2. Decide and provision the VPS (recommend starting with a modest box — 2 vCPU / 4GB
+1. [x] Create private GitHub repository `rv-brewing-sfa` (created, `main` + `dev` pushed, CI configured).
+2. [ ] Decide and provision the VPS (recommend starting with a modest box — 2 vCPU / 4GB
    RAM is plenty at this scale; DigitalOcean, Hetzner, or a local server are all fine).
-3. Set up domain name + DNS (e.g. `sfa.rvbrewing.co.ke` or similar) pointing at the VPS.
-4. Install base tooling on the dev machine (Node.js, Docker, Flutter SDK) — see
-   `docs/SETUP.md`.
-5. Agree on the final field list for each capture screen with RV Brewing's sales
+3. [ ] Set up domain name + DNS (e.g. `sfa.rvbrewing.co.ke` or similar) pointing at the VPS.
+4. [~] Install base tooling on the dev machine (Node.js, Docker, Python available; Flutter SDK pending for Phase 3) — see `docs/SETUP.md`.
+5. [ ] Agree on the final field list for each capture screen with RV Brewing's sales
    management (outlet details, visit fields, SKU list, competitor brand list) —
    this avoids rework once the schema is built.
 
 ### Phase 1 — Backend & Database (2–3 weeks)
-1. Scaffold Node.js + Express + TypeScript project (`backend/`).
-2. Set up PostgreSQL + PostGIS via Docker Compose.
-3. Define Prisma schema for all entities in §2; run initial migration.
-4. Build authentication: signup (admin-created accounts only, not public signup),
-   login, JWT + refresh token flow, role-based access middleware.
-5. Build core REST API endpoints:
-   - `Outlets` — CRUD, geo-search nearby outlets.
-   - `Visits` — create (with nested competitor/share-of-shelf/delivery data), list,
-     filter by rep/date/outlet.
-   - `Collections` — create, list, aggregate by rep/distributor/period.
-   - `Targets` — CRUD (admin/manager only).
-   - `Reports` — endpoints that compute the same aggregates as the legacy script
-     (MTD/QTD/YTD achievement, collection rate, distributor churn) directly from
-     Postgres, so dashboards can query live instead of waiting for a monthly file.
-5. Write a **legacy data import script** (`scripts/import_legacy_excel.py`) that reads
-   the existing `master_sales_data.xlsx` (Rep_Data / SKU_Data / Dealer_Data /
-   Distributor_Collections sheets) and loads it into Postgres as historical data, so
-   the new dashboards have trend history from day one instead of starting empty.
-6. API integration tests (Jest + Supertest) for the endpoints above.
-7. API documentation via OpenAPI/Swagger (auto-generated from route definitions).
+1. [x] Scaffold Node.js + Express + TypeScript project (`backend/`).
+2. [x] Set up PostgreSQL + PostGIS via Docker Compose (`infra/docker/docker-compose.yml`).
+3. [x] Define Prisma schema for all entities in §2 (plus `RefreshToken` and Odoo `ErpSyncJob` outbox); initial & refresh-token migrations generated.
+4. [x] Build authentication: admin-only user creation (`/users`), login, JWT + rotating refresh token flow (`/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/me`), role-based access middleware.
+5. [x] Build core REST API endpoints:
+   - `Regions` & `SKUs` — master data CRUD (`/regions`, `/skus`).
+   - `Outlets` — CRUD, filtering, Haversine geo-search (`/outlets/nearby`).
+   - `Visits` — create (with nested competitor/share-of-shelf/server-priced delivery data), list, filter, detail.
+   - `Collections` — create, list, aggregate summary with legacy action tiers (`/collections/summary`).
+   - `Targets` — CRUD/upsert with regional scoping (`/targets`).
+   - `Reports` — live MTD/QTD/YTD achievement, summary, and rolling 3-month churn endpoints (`/reports/achievement`, `/reports/summary`, `/reports/churn`); Python XLSX/PPTX export microservice (`/reports/export/:format`) deferred to Phase 2/export integration.
+6. [x] Write legacy data import script (`scripts/import_legacy_excel.py`) and backend `POST /import/legacy-data` endpoint to load `master_sales_data.xlsx` into Postgres.
+7. [x] API & unit tests (Jest + Supertest) for auth, RBAC, geo-search, visits, targets, reports, and legacy import (`backend/src/__tests__/`).
+8. [x] API documentation via OpenAPI 3.0.3 / Swagger UI (`/docs` and `/docs.json`).
+
+See [`docs/TESTING_AND_TRACKING.md`](TESTING_AND_TRACKING.md) for how to track progress and test all endpoints locally.
 
 ### Phase 2 — Web Dashboards (3–4 weeks, can overlap with Phase 3)
 1. Scaffold React + Vite + Tailwind project (`web-dashboard/`).
