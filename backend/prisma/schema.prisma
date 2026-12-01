@@ -1,0 +1,289 @@
+// RV Brewing SFA — Prisma schema
+// See docs/DATA_DICTIONARY.md for the full field-level reference.
+// See docs/ODOO_INTEGRATION.md for Odoo ERP mapping & sync conventions.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  rep
+  regional_manager
+  national_manager
+  csuite
+  admin
+}
+
+enum OutletType {
+  bar
+  retail
+  wholesale
+  restaurant
+  distributor
+  other
+}
+
+enum OutletStatus {
+  active
+  dormant
+  closed
+}
+
+enum PaymentMethod {
+  cash
+  mpesa
+  cheque
+  bank_transfer
+}
+
+enum SyncStatus {
+  pending
+  synced
+  conflict
+  failed
+}
+
+enum ErpSyncStatus {
+  not_synced
+  pending
+  synced
+  failed
+  conflict
+}
+
+enum ErpSyncDirection {
+  outbound
+  inbound
+}
+
+model Region {
+  id          String       @id @default(uuid())
+  name        String       @unique
+  externalId  String?      @unique
+  territories Territory[]
+  targets     Target[]
+  users       User[]
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+}
+
+model Territory {
+  id         String    @id @default(uuid())
+  name       String
+  externalId String?   @unique
+  region     Region    @relation(fields: [regionId], references: [id])
+  regionId   String
+  outlets    Outlet[]
+  targets    Target[]
+  users      User[]
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@unique([name, regionId])
+}
+
+model User {
+  id            String        @id @default(uuid())
+  name          String
+  phone         String        @unique
+  email         String?       @unique
+  passwordHash  String
+  role          Role
+  externalId    String?       @unique
+  region        Region?       @relation(fields: [regionId], references: [id])
+  regionId      String?
+  territory     Territory?    @relation(fields: [territoryId], references: [id])
+  territoryId   String?
+  active        Boolean       @default(true)
+  outlets       Outlet[]      @relation("AssignedRep")
+  visits        Visit[]
+  deliveries    DeliverySKU[]
+  collections   Collection[]
+  targets       Target[]
+  syncLogs      SyncLog[]
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+}
+
+model Outlet {
+  id                     String         @id @default(uuid())
+  name                   String
+  ownerContactName       String?
+  phone                  String?
+  outletType             OutletType     @default(retail)
+  latitude               Decimal?       @db.Decimal(9, 6)
+  longitude              Decimal?       @db.Decimal(9, 6)
+  territory              Territory      @relation(fields: [territoryId], references: [id])
+  territoryId            String
+  assignedRep            User?          @relation("AssignedRep", fields: [assignedRepId], references: [id])
+  assignedRepId          String?
+  parentOutlet           Outlet?        @relation("ParentDistributor", fields: [parentOutletId], references: [id])
+  parentOutletId         String?
+  childOutlets           Outlet[]       @relation("ParentDistributor")
+  creditLimit            Decimal?       @db.Decimal(12, 2)
+  externalId             String?        @unique
+  erpSyncStatus          ErpSyncStatus  @default(not_synced)
+  erpSyncedAt            DateTime?
+  dateOnboarded          DateTime       @default(now())
+  status                 OutletStatus   @default(active)
+  visits                 Visit[]
+  deliveries             DeliverySKU[]
+  collections            Collection[]
+  distributorCollections Collection[]   @relation("DistributorCollections")
+  createdAt              DateTime       @default(now())
+  updatedAt              DateTime       @updatedAt
+}
+
+model Visit {
+  id                String                  @id @default(uuid())
+  outlet            Outlet                  @relation(fields: [outletId], references: [id])
+  outletId          String
+  rep               User                    @relation(fields: [repId], references: [id])
+  repId             String
+  visitDatetime     DateTime                @default(now())
+  gpsLat            Decimal?                @db.Decimal(9, 6)
+  gpsLng            Decimal?                @db.Decimal(9, 6)
+  generalComments   String?
+  externalId        String?                 @unique
+  competitorObs     CompetitorObservation[]
+  shareOfShelf      ShareOfShelf?
+  deliveries        DeliverySKU[]
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
+}
+
+model CompetitorObservation {
+  id                String   @id @default(uuid())
+  visit             Visit    @relation(fields: [visitId], references: [id], onDelete: Cascade)
+  visitId           String
+  competitorBrand   String
+  competitorSku     String?
+  shelfFacings      Int      @default(0)
+  priceObserved     Decimal? @db.Decimal(10, 2)
+  promoNotes        String?
+}
+
+model ShareOfShelf {
+  id            String  @id @default(uuid())
+  visit         Visit   @relation(fields: [visitId], references: [id], onDelete: Cascade)
+  visitId       String  @unique
+  ourFacings    Int
+  totalFacings  Int
+}
+
+model SKU {
+  id          String        @id @default(uuid())
+  name        String        @unique
+  code        String?       @unique
+  category    String?
+  uom         String        @default("box")
+  unitPrice   Decimal       @db.Decimal(10, 2)
+  active      Boolean       @default(true)
+  externalId  String?       @unique
+  erpSyncedAt DateTime?
+  deliveries  DeliverySKU[]
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+}
+
+model DeliverySKU {
+  id               String        @id @default(uuid())
+  visit            Visit?        @relation(fields: [visitId], references: [id])
+  visitId          String?
+  outlet           Outlet?       @relation(fields: [outletId], references: [id])
+  outletId         String?
+  rep              User?         @relation(fields: [repId], references: [id])
+  repId            String?
+  sku              SKU           @relation(fields: [skuId], references: [id])
+  skuId            String
+  boxesDelivered   Decimal       @db.Decimal(10, 2)
+  unitValue        Decimal       @db.Decimal(10, 2)
+  lineTotal        Decimal       @db.Decimal(12, 2)
+  deliveryDatetime DateTime      @default(now())
+  orderReference   String?
+  externalId       String?       @unique
+  erpSyncStatus    ErpSyncStatus @default(not_synced)
+  erpSyncedAt      DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+}
+
+model Collection {
+  id                  String        @id @default(uuid())
+  outlet              Outlet?       @relation(fields: [outletId], references: [id])
+  outletId            String?
+  distributor         Outlet?       @relation("DistributorCollections", fields: [distributorId], references: [id])
+  distributorId       String?
+  rep                 User          @relation(fields: [repId], references: [id])
+  repId               String
+  amount              Decimal       @db.Decimal(12, 2)
+  currency            String        @default("KES")
+  paymentMethod       PaymentMethod
+  collectionDatetime  DateTime      @default(now())
+  referenceNumber     String?
+  notes               String?
+  externalId          String?       @unique
+  erpSyncStatus       ErpSyncStatus @default(not_synced)
+  erpSyncedAt         DateTime?
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+}
+
+model Target {
+  id                  String     @id @default(uuid())
+  rep                 User?      @relation(fields: [repId], references: [id])
+  repId               String?
+  region              Region?    @relation(fields: [regionId], references: [id])
+  regionId            String?
+  territory           Territory? @relation(fields: [territoryId], references: [id])
+  territoryId         String?
+  year                Int
+  month               Int        // 1-12, matches legacy script convention
+  salesTarget         Decimal    @db.Decimal(12, 2)
+  salesActual         Decimal    @default(0) @db.Decimal(12, 2)
+  collectionTarget    Decimal?   @db.Decimal(12, 2)
+  collectionActual    Decimal?   @default(0) @db.Decimal(12, 2)
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
+
+  @@unique([repId, year, month])
+  @@index([regionId, year, month])
+  @@index([territoryId, year, month])
+}
+
+model SyncLog {
+  id          String     @id @default(uuid())
+  deviceId    String
+  user        User       @relation(fields: [userId], references: [id])
+  userId      String
+  entityType  String
+  entityId    String
+  syncedAt    DateTime   @default(now())
+  status      SyncStatus @default(pending)
+}
+
+model ErpSyncJob {
+  id             String           @id @default(uuid())
+  direction      ErpSyncDirection @default(outbound)
+  entityType     String           // e.g. "Outlet", "DeliverySKU", "Collection", "SKU"
+  entityId       String
+  odooModel      String           // e.g. "res.partner", "sale.order", "account.payment", "product.product"
+  operation      String           // e.g. "upsert", "create", "pull"
+  idempotencyKey String           @unique
+  payload        Json?
+  status         ErpSyncStatus    @default(pending)
+  attempts       Int              @default(0)
+  lastError      String?
+  externalId     String?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  processedAt    DateTime?
+
+  @@index([status, createdAt])
+  @@index([entityType, entityId])
+}
