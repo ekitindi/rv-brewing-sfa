@@ -10,17 +10,16 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import {
-  ActionTierBadge,
-  ActivityStatusBadge,
-} from "../components/ActionTierBadge";
+import { ActivityStatusBadge } from "../components/ActionTierBadge";
 import KenyaMap from "../components/KenyaMap";
-import KpiCard from "../components/KpiCard";
+import PerformanceKpiStrip, {
+  buildStripFromRegion,
+} from "../components/PerformanceKpiStrip";
+import RegionalComparisonTable from "../components/RegionalComparisonTable";
 import { apiDownload, apiFetch, exportCsv } from "../lib/api";
 import type {
   AchievementResponse,
   ChurnResponse,
-  CollectionSummaryResponse,
   DistributorActivityStatus,
   RegionalComparisonResponse,
   ReportSummaryResponse,
@@ -40,10 +39,10 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
   const [summary, setSummary] = useState<ReportSummaryResponse | null>(null);
   const [achievement, setAchievement] = useState<AchievementResponse | null>(null);
   const [regionalComp, setRegionalComp] = useState<RegionalComparisonResponse | null>(null);
-  const [collections, setCollections] = useState<CollectionSummaryResponse | null>(null);
   const [skus, setSkus] = useState<SkuSellthroughResponse | null>(null);
   const [churn, setChurn] = useState<ChurnResponse | null>(null);
   const [selectedRegion, setSelectedRegion] = useState<string | null>(null);
+  const [hoveredRegion, setHoveredRegion] = useState<string | null>(null);
   const [churnFilter, setChurnFilter] = useState<DistributorActivityStatus | "all">("all");
   const [exporting, setExporting] = useState<"xlsx" | "pptx" | null>(null);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
@@ -58,15 +57,13 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
       apiFetch<ReportSummaryResponse>(`/reports/summary${qs}`),
       apiFetch<AchievementResponse>(`/reports/achievement${qs}`),
       apiFetch<RegionalComparisonResponse>(`/reports/regional-comparison${qs}`),
-      apiFetch<CollectionSummaryResponse>(`/collections/summary${qs}`),
       apiFetch<SkuSellthroughResponse>(`/reports/sku-sellthrough${qs}`),
       apiFetch<ChurnResponse>(`/reports/churn${qs}`),
     ])
-      .then(([sumRes, achRes, regRes, colRes, skuRes, churnRes]) => {
+      .then(([sumRes, achRes, regRes, skuRes, churnRes]) => {
         setSummary(sumRes);
         setAchievement(achRes);
         setRegionalComp(regRes);
-        setCollections(colRes);
         setSkus(skuRes);
         setChurn(churnRes);
       })
@@ -84,12 +81,12 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
         `/reports/export/${format}?year=${year}&month=${month}`,
         `Sales_Report_${year}_${month}.${format}`
       );
-      setExportStatus(`Downloaded ${format.toUpperCase()} report for ${year}-${String(month).padStart(2, "0")}.`);
+      setExportStatus(
+        `Downloaded ${format.toUpperCase()} report for ${year}-${String(month).padStart(2, "0")}.`
+      );
     } catch (err) {
       setExportStatus(
-        err instanceof Error
-          ? err.message
-          : `Failed to export ${format.toUpperCase()}.`
+        err instanceof Error ? err.message : `Failed to export ${format.toUpperCase()}.`
       );
     } finally {
       setExporting(null);
@@ -100,7 +97,15 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
     const rows = achievement?.rows ?? [];
     exportCsv(
       `rv-brewing-achievement-${year}-${String(month).padStart(2, "0")}.csv`,
-      ["Rep", "Region", "Territory", "Target (Cases)", "Actual (Cases)", "Achievement %", "Collection Rate %"],
+      [
+        "Rep",
+        "Region",
+        "Territory",
+        "Target (Cases)",
+        "Actual (Cases)",
+        "Achievement %",
+        "Collection Rate %",
+      ],
       rows.map((r) => [
         r.repName ?? "",
         r.region ?? "",
@@ -113,13 +118,36 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
     );
   }
 
-  if (loading) return <div className="text-sm text-slate-600">Loading executive dashboard...</div>;
-  if (error) return <div className="text-sm text-red-600 bg-red-50 p-4 rounded border border-red-200">{error}</div>;
+  if (loading) {
+    return <div className="text-sm text-slate-600">Loading executive dashboard...</div>;
+  }
+  if (error) {
+    return (
+      <div className="text-sm text-red-600 bg-red-50 p-4 rounded border border-red-200">
+        {error}
+      </div>
+    );
+  }
+
+  const activeRegionName = hoveredRegion ?? selectedRegion;
+  const scopeBadge = hoveredRegion
+    ? "(Hover preview — release or click to lock)"
+    : selectedRegion
+    ? "(Selected region — click Reset to view Global)"
+    : "(Company-wide Global Totals)";
+
+  const stripData = regionalComp
+    ? buildStripFromRegion(regionalComp, activeRegionName, scopeBadge)
+    : null;
 
   const periodChartData = summary
     ? [
         { period: "MTD", Target: summary.mtd.salesTarget, Actual: summary.mtd.salesActual },
-        { period: `${summary.quarter} QTD`, Target: summary.qtd.salesTarget, Actual: summary.qtd.salesActual },
+        {
+          period: `${summary.quarter} QTD`,
+          Target: summary.qtd.salesTarget,
+          Actual: summary.qtd.salesActual,
+        },
         { period: "YTD", Target: summary.ytd.salesTarget, Actual: summary.ytd.salesActual },
       ]
     : [];
@@ -145,12 +173,6 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
       ? churnRows
       : churnRows.filter((r) => r.activityStatus === churnFilter);
 
-  const baselineActual = summary?.baselinePeriod.salesActual ?? 0;
-  const qtdGrowth =
-    summary && baselineActual > 0
-      ? (summary.qtd.salesActual - baselineActual) / baselineActual
-      : null;
-
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -159,7 +181,7 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
             Global &amp; Executive Overview
           </h1>
           <p className="text-sm text-slate-500">
-            Company-wide performance (Cases), Collections (KES), regional comparison, and rep drill-downs
+            Hover or click any region on the map to update MTD, QTD, YTD, MoM, and Collections KPIs
           </p>
         </div>
 
@@ -210,59 +232,14 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
         </div>
       )}
 
-      {summary && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <KpiCard
-            label="MTD Sales Volume"
-            value={`${summary.mtd.salesActual.toLocaleString()} cases`}
-            subtitle={`Target: ${summary.mtd.salesTarget.toLocaleString()} cases (${fmtPct(summary.mtd.achievementPct)})`}
-            accent={
-              (summary.mtd.achievementPct ?? 0) >= 0.85
-                ? "emerald"
-                : (summary.mtd.achievementPct ?? 0) >= 0.7
-                ? "amber"
-                : "red"
-            }
-          />
-          <KpiCard
-            label={`${summary.quarter} QTD Sales Volume`}
-            value={`${summary.qtd.salesActual.toLocaleString()} cases`}
-            subtitle={
-              qtdGrowth !== null
-                ? `${qtdGrowth >= 0 ? "+" : ""}${(qtdGrowth * 100).toFixed(1)}% vs ${summary.baselinePeriod.year}-${String(summary.baselinePeriod.month).padStart(2, "0")} (${baselineActual.toLocaleString()})`
-                : `Achievement: ${fmtPct(summary.qtd.achievementPct)}`
-            }
-            accent="amber"
-          />
-          <KpiCard
-            label="YTD Sales Volume"
-            value={`${summary.ytd.salesActual.toLocaleString()} cases`}
-            subtitle={`Target: ${summary.ytd.salesTarget.toLocaleString()} cases (${fmtPct(summary.ytd.achievementPct)})`}
-          />
-          <div className="bg-white rounded-lg border border-slate-200 border-l-4 border-l-amber-500 p-4 shadow-sm flex flex-col justify-between">
-            <div>
-              <div className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                Collections (KES)
-              </div>
-              <div className="mt-1 text-2xl font-bold text-slate-900">
-                KES {(collections?.totalCollected ?? 0).toLocaleString()}
-              </div>
-              <div className="text-xs text-slate-500 mt-0.5">
-                Rate: {fmtPct(collections?.collectionRate ?? null)}
-              </div>
-            </div>
-            <div className="mt-2">
-              <ActionTierBadge tier={collections?.actionTier ?? summary.collectionActionTier} />
-            </div>
-          </div>
-        </div>
-      )}
+      {stripData && <PerformanceKpiStrip data={stripData} />}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <KenyaMap
           rows={mapRows}
           selectedRegion={selectedRegion}
           onSelectRegion={setSelectedRegion}
+          onHoverRegion={setHoveredRegion}
         />
 
         <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm">
@@ -287,63 +264,37 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm overflow-x-auto">
-          <h2 className="text-sm font-semibold text-slate-900 mb-3">
-            Regional Performance Rollup
-          </h2>
-          <table className="w-full text-sm border-collapse">
-            <thead>
-              <tr className="text-left border-b border-slate-200 text-xs text-slate-500">
-                <th className="py-2">Region</th>
-                <th className="text-right">Target (Cases)</th>
-                <th className="text-right">Actual (Cases)</th>
-                <th className="text-right">Ach %</th>
-                <th className="text-right">Collected (KES)</th>
-                <th className="text-right">Col Rate</th>
-              </tr>
-            </thead>
-            <tbody>
-              {regionalComp?.regions.map((reg) => (
-                <tr key={reg.regionId} className="border-b border-slate-100">
-                  <td className="py-2 font-medium text-slate-900">{reg.regionName}</td>
-                  <td className="text-right">{reg.salesTarget.toLocaleString()}</td>
-                  <td className="text-right font-medium">{reg.salesActual.toLocaleString()}</td>
-                  <td className="text-right font-semibold">{fmtPct(reg.achievementPct)}</td>
-                  <td className="text-right">
-                    {reg.collectionsKes > 0 ? `KES ${reg.collectionsKes.toLocaleString()}` : "—"}
-                  </td>
-                  <td className="text-right">{fmtPct(reg.collectionRate)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {regionalComp && (
+        <RegionalComparisonTable
+          data={regionalComp}
+          selectedRegion={selectedRegion}
+          onSelectRegion={setSelectedRegion}
+        />
+      )}
 
-        <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm">
-          <h2 className="text-sm font-semibold text-slate-900 mb-3">
-            Top SKUs Sold (Cases)
-          </h2>
-          {skus && skus.rows.some((s) => s.totalBoxes > 0) ? (
-            <div className="h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={skus.rows.filter((s) => s.totalBoxes > 0).slice(0, 8)}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                  <XAxis dataKey="skuName" tick={{ fontSize: 10 }} />
-                  <YAxis tick={{ fontSize: 11 }} />
-                  <Tooltip
-                    formatter={(value: number) => `${Number(value).toLocaleString()} cases`}
-                  />
-                  <Bar dataKey="totalBoxes" name="Volume (Cases)" fill="#0f766e" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          ) : (
-            <div className="h-48 flex items-center justify-center text-sm text-slate-500">
-              No SKU volumes recorded for this period.
-            </div>
-          )}
-        </div>
+      <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm">
+        <h2 className="text-sm font-semibold text-slate-900 mb-3">
+          Top SKUs Sold (Cases)
+        </h2>
+        {skus && skus.rows.some((s) => s.totalBoxes > 0) ? (
+          <div className="h-64">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={skus.rows.filter((s) => s.totalBoxes > 0).slice(0, 11)}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                <XAxis dataKey="skuName" tick={{ fontSize: 10 }} />
+                <YAxis tick={{ fontSize: 11 }} />
+                <Tooltip
+                  formatter={(value: number) => `${Number(value).toLocaleString()} cases`}
+                />
+                <Bar dataKey="totalBoxes" name="Volume (Cases)" fill="#0f766e" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        ) : (
+          <div className="h-48 flex items-center justify-center text-sm text-slate-500">
+            No SKU volumes recorded for this period.
+          </div>
+        )}
       </div>
 
       <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm overflow-x-auto">

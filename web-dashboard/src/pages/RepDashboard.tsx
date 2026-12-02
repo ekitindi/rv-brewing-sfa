@@ -8,8 +8,9 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { ActionTierBadge } from "../components/ActionTierBadge";
-import KpiCard from "../components/KpiCard";
+import PerformanceKpiStrip, {
+  buildStripFromRepDetail,
+} from "../components/PerformanceKpiStrip";
 import { useAuth } from "../context/AuthContext";
 import { apiFetch } from "../lib/api";
 import type { RepDetailResponse, RepLeaderboardResponse } from "../types/sfa";
@@ -49,69 +50,41 @@ export default function RepDashboard({ year, month }: PeriodProps) {
       .finally(() => setLoading(false));
   }, [user, year, month]);
 
-  if (loading) return <div className="text-sm text-slate-600">Loading your territory dashboard...</div>;
-  if (error) return <div className="text-sm text-red-600 bg-red-50 p-4 rounded border border-red-200">{error}</div>;
+  if (loading) {
+    return <div className="text-sm text-slate-600">Loading your territory dashboard...</div>;
+  }
+  if (error) {
+    return (
+      <div className="text-sm text-red-600 bg-red-50 p-4 rounded border border-red-200">
+        {error}
+      </div>
+    );
+  }
 
-  const mtd = detail?.summary.mtd;
-  const qtd = detail?.summary.qtd;
-  const mtdAccent =
-    !mtd || mtd.achievementPct === null
-      ? "default"
-      : mtd.achievementPct >= 0.85
-      ? "emerald"
-      : mtd.achievementPct >= 0.7
-      ? "amber"
-      : "red";
+  const rankBadge = leaderboard?.summary.currentUserRank
+    ? `Rank #${leaderboard.summary.currentUserRank} of ${leaderboard.summary.totalReps} reps (Company Avg: ${fmtPct(leaderboard.summary.avgAchievementPct)})`
+    : null;
+
+  const stripData = detail
+    ? buildStripFromRepDetail(
+        detail,
+        `${detail.rep.name} — ${detail.rep.territory ?? "Territory"}`,
+        rankBadge
+      )
+    : null;
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">
-            My Territory Performance
-          </h1>
-          <p className="text-sm text-slate-500">
-            {detail?.rep.region ?? "Unassigned"} • {detail?.rep.territory ?? "Unassigned"} — personal targets, SKU volumes, distributors, and peer ranking
-          </p>
-        </div>
-        {detail && <ActionTierBadge tier={detail.summary.collectionActionTier} />}
+      <div>
+        <h1 className="text-2xl font-bold text-slate-900">
+          My Territory Performance
+        </h1>
+        <p className="text-sm text-slate-500">
+          {detail?.rep.region ?? "Unassigned"} • {detail?.rep.territory ?? "Unassigned"} — personal targets, collections, SKU volumes, distributors, and peer ranking
+        </p>
       </div>
 
-      {detail && mtd && qtd && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <KpiCard
-            label="My MTD Sales"
-            value={`${mtd.salesActual.toLocaleString()} cases`}
-            subtitle={`Target: ${mtd.salesTarget.toLocaleString()} cases (${fmtPct(mtd.achievementPct)})`}
-            accent={mtdAccent}
-          />
-          <KpiCard
-            label={`My ${detail.quarter} QTD Sales`}
-            value={`${qtd.salesActual.toLocaleString()} cases`}
-            subtitle={`Target: ${qtd.salesTarget.toLocaleString()} cases (${fmtPct(qtd.achievementPct)})`}
-            accent="amber"
-          />
-          <KpiCard
-            label="My Collections (KES)"
-            value={`KES ${mtd.collectionActual.toLocaleString()}`}
-            subtitle={
-              mtd.collectionTarget
-                ? `Billed: KES ${mtd.collectionTarget.toLocaleString()} (${fmtPct(mtd.collectionRate)})`
-                : "No billing target in period"
-            }
-          />
-          <KpiCard
-            label="Company Peer Rank"
-            value={
-              leaderboard?.summary.currentUserRank
-                ? `#${leaderboard.summary.currentUserRank} of ${leaderboard.summary.totalReps}`
-                : "Unranked"
-            }
-            subtitle={`Company Avg: ${fmtPct(leaderboard?.summary.avgAchievementPct ?? null)} • Top: ${fmtPct(leaderboard?.summary.topAchievementPct ?? null)}`}
-            accent="emerald"
-          />
-        </div>
-      )}
+      {stripData && <PerformanceKpiStrip data={stripData} />}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm">

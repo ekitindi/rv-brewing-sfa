@@ -601,20 +601,36 @@ describe("Phase 1 API endpoints", () => {
       ]);
       mockPrisma.target.findMany
         .mockResolvedValueOnce([
-          { regionId: REGION_A_ID, repId: REP_ID, salesTarget: "1000", salesActual: "900" },
-          { regionId: REGION_B_ID, repId: OTHER_REP_ID, salesTarget: "1000", salesActual: "700" },
-        ])
-        .mockResolvedValueOnce([
-          { regionId: REGION_A_ID, repId: REP_ID, salesTarget: "1000", salesActual: "900" },
+          {
+            regionId: REGION_A_ID,
+            repId: REP_ID,
+            year: 2026,
+            month: 10,
+            salesTarget: "1000",
+            salesActual: "900",
+          },
+          {
+            regionId: REGION_B_ID,
+            repId: OTHER_REP_ID,
+            year: 2026,
+            month: 10,
+            salesTarget: "1000",
+            salesActual: "700",
+          },
         ])
         .mockResolvedValueOnce([]);
-      mockPrisma.distributorCollectionMonthly.findMany.mockResolvedValueOnce([]);
+      mockPrisma.distributorCollectionMonthly.findMany
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([]);
 
       const regCompRes = await request(app)
         .get("/reports/regional-comparison?year=2026&month=10")
         .set("Authorization", `Bearer ${rmToken}`);
       expect(regCompRes.status).toBe(200);
       expect(regCompRes.body.regions).toHaveLength(2);
+      expect(regCompRes.body.global.salesActual).toBe(1600);
+      expect(regCompRes.body.global).toHaveProperty("qtdCollectionsKes");
+      expect(regCompRes.body.global).toHaveProperty("ytdSalesActual" in regCompRes.body.global ? "ytdSalesActual" : "ytdActual");
 
       // Regional manager cannot inspect another region's rep detail
       mockPrisma.user.findUnique.mockResolvedValueOnce({
@@ -681,6 +697,107 @@ describe("Phase 1 API endpoints", () => {
         .get(`/reports/rep-detail/${OTHER_REP_ID}?year=2026&month=10`)
         .set("Authorization", `Bearer ${repToken}`);
       expect(repForbidden.status).toBe(403);
+    });
+
+    it("enforces role-based visibility on GET /reports/appraisals", async () => {
+      // C-Suite sees national + all regions + all reps
+      const csToken = makeToken({ id: ADMIN_ID, role: "csuite" });
+      mockPrisma.target.findMany
+        .mockResolvedValueOnce([
+          { year: 2026, month: 9 },
+          { year: 2026, month: 8 },
+          { year: 2026, month: 7 },
+        ])
+        .mockResolvedValueOnce([
+          {
+            repId: REP_ID,
+            regionId: REGION_A_ID,
+            year: 2026,
+            month: 9,
+            salesTarget: "1000",
+            salesActual: "1000",
+            collectionTarget: "100000",
+            collectionActual: "95000",
+          },
+          {
+            repId: OTHER_REP_ID,
+            regionId: REGION_B_ID,
+            year: 2026,
+            month: 9,
+            salesTarget: "1000",
+            salesActual: "700",
+            collectionTarget: "100000",
+            collectionActual: "60000",
+          },
+        ]);
+      mockPrisma.region.findMany.mockResolvedValueOnce([
+        { id: REGION_A_ID, name: "Central" },
+        { id: REGION_B_ID, name: "Western Kenya" },
+      ]);
+      mockPrisma.user.findMany.mockResolvedValueOnce([
+        {
+          id: REP_ID,
+          name: "Rep A",
+          regionId: REGION_A_ID,
+          region: { name: "Central" },
+          territory: { name: "Nairobi" },
+        },
+        {
+          id: OTHER_REP_ID,
+          name: "Rep B",
+          regionId: REGION_B_ID,
+          region: { name: "Western Kenya" },
+          territory: { name: "Kisii" },
+        },
+      ]);
+      mockPrisma.distributorCollectionMonthly.findMany.mockResolvedValueOnce([]);
+      mockPrisma.dealerMonthlyPerformance.findMany.mockResolvedValueOnce([]);
+
+      const csRes = await request(app)
+        .get("/reports/appraisals?periodType=quarterly&year=2026&quarter=3")
+        .set("Authorization", `Bearer ${csToken}`);
+      expect(csRes.status).toBe(200);
+      expect(csRes.body.national).not.toBeNull();
+      expect(csRes.body.regions).toHaveLength(2);
+      expect(csRes.body.reps).toHaveLength(2);
+
+      // Rep sees only personal appraisal, no national or regions
+      const repToken = makeToken({ id: REP_ID, role: "rep", regionId: REGION_A_ID });
+      mockPrisma.target.findMany
+        .mockResolvedValueOnce([{ year: 2026, month: 9 }])
+        .mockResolvedValueOnce([
+          {
+            repId: REP_ID,
+            regionId: REGION_A_ID,
+            year: 2026,
+            month: 9,
+            salesTarget: "1000",
+            salesActual: "1000",
+            collectionTarget: null,
+            collectionActual: "0",
+          },
+        ]);
+      mockPrisma.region.findMany.mockResolvedValueOnce([]);
+      mockPrisma.user.findMany.mockResolvedValueOnce([
+        {
+          id: REP_ID,
+          name: "Rep A",
+          regionId: REGION_A_ID,
+          region: { name: "Central" },
+          territory: { name: "Nairobi" },
+        },
+      ]);
+      mockPrisma.distributorCollectionMonthly.findMany.mockResolvedValueOnce([]);
+      mockPrisma.dealerMonthlyPerformance.findMany.mockResolvedValueOnce([]);
+
+      const repRes = await request(app)
+        .get("/reports/appraisals?periodType=quarterly&year=2026&quarter=3")
+        .set("Authorization", `Bearer ${repToken}`);
+      expect(repRes.status).toBe(200);
+      expect(repRes.body.national).toBeNull();
+      expect(repRes.body.regions).toEqual([]);
+      expect(repRes.body.reps).toHaveLength(1);
+      expect(repRes.body.reps[0].id).toBe(REP_ID);
     });
   });
 

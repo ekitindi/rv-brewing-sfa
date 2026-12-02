@@ -424,6 +424,22 @@ export const openApiSpec = {
         responses: { "200": { description: "Rep KPIs, SKUs, distributors, weekly sales" } },
       },
     },
+    "/reports/appraisals": {
+      get: {
+        tags: ["Reports"],
+        summary: "Role-scoped quarterly and yearly performance appraisals",
+        parameters: [
+          {
+            name: "periodType",
+            in: "query",
+            schema: { type: "string", enum: ["quarterly", "yearly"], default: "quarterly" },
+          },
+          { name: "year", in: "query", schema: { type: "integer" } },
+          { name: "quarter", in: "query", schema: { type: "integer", minimum: 1, maximum: 4 } },
+        ],
+        responses: { "200": { description: "Quarterly or yearly appraisals and history" } },
+      },
+    },
     "/reports/export/{format}": {
       get: {
         tags: ["Reports"],

@@ -97,3 +97,88 @@ export function classifyDistributorActivity(
   if (activeMonthsCount > 0) return "at_risk";
   return "churned";
 }
+
+export interface AppraisalMetricScore {
+  points: number;
+  rating: string;
+}
+
+/**
+ * Maps QTD/period sales achievement ratio to points (0–32.5) and rating label,
+ * matching scripts/monthly_report_generator.py Sheet 15.
+ */
+export function scoreSalesKpi(achievementPct: number | null): AppraisalMetricScore {
+  if (achievementPct === null || !Number.isFinite(achievementPct)) {
+    return { points: 0, rating: "Unsatisfactory" };
+  }
+  if (achievementPct >= 1.0) return { points: 32.5, rating: "Exceeds" };
+  if (achievementPct >= 0.9) return { points: 28.0, rating: "Meets Expectations" };
+  if (achievementPct >= 0.8) return { points: 24.0, rating: "Meets Expectations - Monitor" };
+  if (achievementPct >= 0.7) return { points: 18.0, rating: "Below Expectations" };
+  if (achievementPct >= 0.6) return { points: 17.9, rating: "Unsatisfactory" };
+  return { points: 0.0, rating: "Unsatisfactory" };
+}
+
+/**
+ * Maps collection rate ratio to points (0–32.5) and rating label,
+ * matching scripts/monthly_report_generator.py Sheet 15.
+ */
+export function scoreCollectionRate(collectionRate: number | null): AppraisalMetricScore {
+  if (collectionRate === null || !Number.isFinite(collectionRate)) {
+    return { points: 0, rating: "Unsatisfactory" };
+  }
+  if (collectionRate >= 1.0) return { points: 32.5, rating: "Exceeds" };
+  if (collectionRate >= 0.9) return { points: 28.0, rating: "Meets Expectations" };
+  if (collectionRate >= 0.8) return { points: 24.0, rating: "Meets Expectations - Monitor" };
+  if (collectionRate >= 0.7) return { points: 18.0, rating: "Below Expectations" };
+  if (collectionRate >= 0.5) return { points: 17.9, rating: "Unsatisfactory" };
+  return { points: 0.0, rating: "Unsatisfactory" };
+}
+
+/**
+ * Maps active outlet growth from prior period to current period to points (0–15)
+ * and rating label, matching scripts/monthly_report_generator.py Sheet 15.
+ */
+export function scoreOutletGrowth(
+  currActive: number,
+  priorActive: number
+): AppraisalMetricScore & { growthPct: number | null } {
+  if (priorActive <= 0) {
+    if (currActive > 0) {
+      return { points: 15, rating: "Outstanding", growthPct: null };
+    }
+    return { points: 0, rating: "Unsatisfactory", growthPct: 0 };
+  }
+
+  const growthPct = (currActive - priorActive) / priorActive;
+  if (growthPct >= 0.08) return { points: 15, rating: "Outstanding", growthPct };
+  if (growthPct >= 0.05) return { points: 10, rating: "Exceeds", growthPct };
+  if (growthPct >= 0.03) return { points: 8, rating: "Meets Expectations", growthPct };
+  if (growthPct >= 0.01) return { points: 5, rating: "Meets Expectations", growthPct };
+  if (growthPct >= 0.0) return { points: 4, rating: "Below Expectations", growthPct };
+  return { points: 0, rating: "Unsatisfactory", growthPct };
+}
+
+export function computeOverallAppraisal(
+  salesPts: number,
+  collectionPts: number,
+  outletPts: number
+): {
+  totalScore: number;
+  maxScore: number;
+  scorePct: number;
+  overallRating: string;
+} {
+  const maxScore = 80;
+  const totalScore = Number((salesPts + collectionPts + outletPts).toFixed(1));
+  const scorePct = totalScore / maxScore;
+  const overallRating =
+    scorePct >= 0.9
+      ? "Exceeds"
+      : scorePct >= 0.75
+      ? "Meets Expectations"
+      : scorePct >= 0.6
+      ? "Below Expectations"
+      : "Unsatisfactory";
+  return { totalScore, maxScore, scorePct, overallRating };
+}

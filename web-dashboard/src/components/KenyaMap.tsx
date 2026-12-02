@@ -5,6 +5,7 @@ interface KenyaMapProps {
   rows: AchievementRow[];
   selectedRegion: string | null;
   onSelectRegion?: (region: string | null) => void;
+  onHoverRegion?: (region: string | null) => void;
 }
 
 interface RegionSummary {
@@ -52,6 +53,7 @@ export default function KenyaMap({
   rows,
   selectedRegion,
   onSelectRegion,
+  onHoverRegion,
 }: KenyaMapProps) {
   const [hoveredRegion, setHoveredRegion] = useState<string | null>(null);
 
@@ -84,6 +86,11 @@ export default function KenyaMap({
     onSelectRegion(selectedRegion === regionName ? null : regionName);
   }
 
+  function handleHover(regionName: string | null) {
+    setHoveredRegion(regionName);
+    if (onHoverRegion) onHoverRegion(regionName);
+  }
+
   return (
     <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm flex flex-col">
       <div className="flex items-center justify-between mb-2">
@@ -92,7 +99,7 @@ export default function KenyaMap({
             Kenya Regional Achievement Map
           </h2>
           <p className="text-xs text-slate-500">
-            Hover or click a region to inspect target vs actual (Cases)
+            Hover or click a region to update the KPI cards above (Cases)
           </p>
         </div>
         {selectedRegion && onSelectRegion && (
@@ -101,7 +108,7 @@ export default function KenyaMap({
             onClick={() => onSelectRegion(null)}
             className="text-xs font-medium text-amber-700 hover:text-amber-800 underline"
           >
-            Clear ({selectedRegion})
+            Reset ({selectedRegion})
           </button>
         )}
       </div>
@@ -130,8 +137,8 @@ export default function KenyaMap({
                 <g
                   key={shape.name}
                   className="cursor-pointer transition-opacity"
-                  onMouseEnter={() => setHoveredRegion(shape.name)}
-                  onMouseLeave={() => setHoveredRegion(null)}
+                  onMouseEnter={() => handleHover(shape.name)}
+                  onMouseLeave={() => handleHover(null)}
                   onClick={() => handleRegionClick(shape.name)}
                 >
                   <path
@@ -230,6 +237,8 @@ export default function KenyaMap({
                   key={r.name}
                   type="button"
                   onClick={() => handleRegionClick(r.name)}
+                  onMouseEnter={() => handleHover(r.name)}
+                  onMouseLeave={() => handleHover(null)}
                   className="w-full flex justify-between text-left px-2 py-1 rounded hover:bg-slate-100"
                 >
                   <span>{r.name}</span>

@@ -49,6 +49,11 @@ const NAV_ITEMS: NavItem[] = [
     roles: ["rep"],
   },
   {
+    to: "/appraisals",
+    label: "Appraisals",
+    roles: ["csuite", "national_manager", "regional_manager", "rep", "admin"],
+  },
+  {
     to: "/manage",
     label: "Team, Regions & Sync",
     roles: ["national_manager", "admin"],

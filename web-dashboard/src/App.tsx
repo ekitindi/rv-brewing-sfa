@@ -4,6 +4,7 @@ import Layout from "./components/Layout";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { apiFetch } from "./lib/api";
 import AdminPage from "./pages/AdminPage";
+import AppraisalsPage from "./pages/AppraisalsPage";
 import ExecutiveDashboard from "./pages/ExecutiveDashboard";
 import LoginPage, { defaultRouteForRole } from "./pages/LoginPage";
 import ManagerDashboard from "./pages/ManagerDashboard";
@@ -163,6 +164,27 @@ function AppRoutes() {
             onChangePeriod={handleChangePeriod}
           >
             <ExecutiveDashboard year={period.year} month={period.month} />
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/appraisals"
+        element={
+          <ProtectedRoute
+            allowedRoles={[
+              "csuite",
+              "national_manager",
+              "regional_manager",
+              "rep",
+              "admin",
+            ]}
+            year={period.year}
+            month={period.month}
+            availableYears={availableYears}
+            onChangePeriod={handleChangePeriod}
+          >
+            <AppraisalsPage />
           </ProtectedRoute>
         }
       />

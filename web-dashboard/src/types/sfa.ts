@@ -73,8 +73,7 @@ export interface ReportSummaryResponse {
   collectionActionTier: CollectionActionTier;
 }
 
-export interface RegionalComparisonRow {
-  regionId: string;
+export interface RegionalMetricsSummary {
   regionName: string;
   repCount: number;
   salesTarget: number;
@@ -85,10 +84,24 @@ export interface RegionalComparisonRow {
   qtdTarget: number;
   qtdActual: number;
   qtdAchievementPct: number | null;
+  ytdTarget: number;
+  ytdActual: number;
+  ytdAchievementPct: number | null;
   salesBilledKes: number;
   collectionsKes: number;
   collectionRate: number | null;
   actionTier: CollectionActionTier;
+  qtdSalesBilledKes: number;
+  qtdCollectionsKes: number;
+  qtdCollectionRate: number | null;
+  qtdActionTier: CollectionActionTier;
+  priorCollectionRate: number | null;
+  collectionRateMomPct: number | null;
+  collectionRateMomPts: number | null;
+}
+
+export interface RegionalComparisonRow extends RegionalMetricsSummary {
+  regionId: string;
   isUserRegion: boolean;
 }
 
@@ -96,6 +109,7 @@ export interface RegionalComparisonResponse {
   year: number;
   month: number;
   quarter: string;
+  global: RegionalMetricsSummary;
   regions: RegionalComparisonRow[];
 }
 
@@ -144,7 +158,17 @@ export interface RepDetailResponse {
     mtd: PeriodRollup;
     qtd: PeriodRollup;
     ytd: PeriodRollup;
+    priorMonth?: {
+      year: number;
+      month: number;
+      salesActual: number;
+      collectionRate: number | null;
+    };
+    salesMomPct?: number | null;
+    collectionRateMomPct?: number | null;
+    collectionRateMomPts?: number | null;
     collectionActionTier: CollectionActionTier;
+    qtdCollectionActionTier?: CollectionActionTier;
   };
   skus: Array<{
     skuId: string;
@@ -345,4 +369,74 @@ export interface SyncStatusResponse {
     distributorCollections: number;
     weeklySales: number;
   };
+}
+
+export interface AppraisalEntityRow {
+  id: string | null;
+  name: string;
+  region: string | null;
+  territory: string | null;
+  salesTarget: number;
+  salesActual: number;
+  salesAchievementPct: number | null;
+  salesPoints: number;
+  salesRating: string;
+  salesBilledKes: number;
+  collectionsKes: number;
+  collectionRate: number | null;
+  collectionPoints: number;
+  collectionRating: string;
+  priorActiveOutlets: number;
+  currActiveOutlets: number;
+  outletGrowthPct: number | null;
+  outletPoints: number;
+  outletRating: string;
+  totalScore: number;
+  maxScore: number;
+  scorePct: number;
+  overallRating: string;
+}
+
+export interface AppraisalHistoryItem {
+  periodType: "quarterly" | "yearly";
+  year: number;
+  quarter: number | null;
+  label: string;
+  isComplete: boolean;
+  salesTarget: number;
+  salesActual: number;
+  salesAchievementPct: number | null;
+  collectionRate: number | null;
+  outletGrowthPct: number | null;
+  totalScore: number;
+  maxScore: number;
+  scorePct: number;
+  overallRating: string;
+}
+
+export interface AppraisalsResponse {
+  periodType: "quarterly" | "yearly";
+  selectedPeriod: {
+    year: number;
+    quarter: number | null;
+    label: string;
+    isComplete: boolean;
+  };
+  availableQuarters: Array<{
+    year: number;
+    quarter: number;
+    label: string;
+    monthsPresent: number[];
+    isComplete: boolean;
+  }>;
+  availableYears: Array<{
+    year: number;
+    label: string;
+    monthsPresent: number[];
+    isComplete: boolean;
+  }>;
+  national: AppraisalEntityRow | null;
+  regions: AppraisalEntityRow[];
+  reps: AppraisalEntityRow[];
+  history: AppraisalHistoryItem[];
 }

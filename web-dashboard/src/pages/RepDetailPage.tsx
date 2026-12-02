@@ -9,8 +9,9 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { ActionTierBadge } from "../components/ActionTierBadge";
-import KpiCard from "../components/KpiCard";
+import PerformanceKpiStrip, {
+  buildStripFromRepDetail,
+} from "../components/PerformanceKpiStrip";
 import { useAuth } from "../context/AuthContext";
 import { apiFetch } from "../lib/api";
 import type { RepDetailResponse } from "../types/sfa";
@@ -57,81 +58,30 @@ export default function RepDetailPage({ year, month }: PeriodProps) {
     );
   }
 
-  const mtd = data.summary.mtd;
-  const qtd = data.summary.qtd;
-  const ytd = data.summary.ytd;
-  const mtdAccent =
-    mtd.achievementPct === null
-      ? "default"
-      : mtd.achievementPct >= 0.85
-      ? "emerald"
-      : mtd.achievementPct >= 0.7
-      ? "amber"
-      : "red";
-
   const backPath =
-    user?.role === "csuite" || user?.role === "national_manager" || user?.role === "admin"
-      ? "/manager"
-      : user?.role === "regional_manager"
-      ? "/manager"
-      : "/rep";
+    user?.role === "rep" ? "/rep" : "/manager";
+
+  const stripData = buildStripFromRepDetail(
+    data,
+    `${data.rep.name} (${data.rep.territory ?? "Territory"})`,
+    data.rep.region ? `Region: ${data.rep.region}` : null
+  );
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <Link to={backPath} className="text-xs font-medium text-amber-700 hover:underline">
-            ← Back to overview
-          </Link>
-          <h1 className="text-2xl font-bold text-slate-900 mt-1">
-            {data.rep.name}
-          </h1>
-          <p className="text-sm text-slate-500">
-            Region: <strong className="text-slate-700">{data.rep.region ?? "Unassigned"}</strong>
-            {" • "}Territory:{" "}
-            <strong className="text-slate-700">{data.rep.territory ?? "Unassigned"}</strong>
-          </p>
-        </div>
-        <ActionTierBadge tier={data.summary.collectionActionTier} />
+      <div>
+        <Link to={backPath} className="text-xs font-medium text-amber-700 hover:underline">
+          ← Back to overview
+        </Link>
+        <h1 className="text-2xl font-bold text-slate-900 mt-1">{data.rep.name}</h1>
+        <p className="text-sm text-slate-500">
+          Region: <strong className="text-slate-700">{data.rep.region ?? "Unassigned"}</strong>
+          {" • "}Territory:{" "}
+          <strong className="text-slate-700">{data.rep.territory ?? "Unassigned"}</strong>
+        </p>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <KpiCard
-          label="MTD Sales Volume"
-          value={`${mtd.salesActual.toLocaleString()} cases`}
-          subtitle={`Target: ${mtd.salesTarget.toLocaleString()} cases (${fmtPct(mtd.achievementPct)})`}
-          accent={mtdAccent}
-        />
-        <KpiCard
-          label={`${data.quarter} QTD Volume`}
-          value={`${qtd.salesActual.toLocaleString()} cases`}
-          subtitle={`Target: ${qtd.salesTarget.toLocaleString()} cases (${fmtPct(qtd.achievementPct)})`}
-          accent="amber"
-        />
-        <KpiCard
-          label="YTD Sales Volume"
-          value={`${ytd.salesActual.toLocaleString()} cases`}
-          subtitle={`Target: ${ytd.salesTarget.toLocaleString()} cases (${fmtPct(ytd.achievementPct)})`}
-        />
-        <KpiCard
-          label="Collections (KES)"
-          value={`KES ${mtd.collectionActual.toLocaleString()}`}
-          subtitle={
-            mtd.collectionTarget
-              ? `Billed: KES ${mtd.collectionTarget.toLocaleString()} (${fmtPct(mtd.collectionRate)})`
-              : "No billing target in period"
-          }
-          accent={
-            mtd.collectionRate === null
-              ? "default"
-              : mtd.collectionRate >= 0.85
-              ? "emerald"
-              : mtd.collectionRate >= 0.7
-              ? "amber"
-              : "red"
-          }
-        />
-      </div>
+      <PerformanceKpiStrip data={stripData} />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm">

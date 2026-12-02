@@ -10,7 +10,11 @@ import { prisma } from "../lib/prisma";
 import {
   classifyCollectionRate,
   classifyDistributorActivity,
+  computeOverallAppraisal,
   getQuarterInfo,
+  scoreCollectionRate,
+  scoreOutletGrowth,
+  scoreSalesKpi,
 } from "../lib/reportMath";
 import { requireAuth, requireRole, AuthedRequest } from "../middleware/auth";
 import { asyncHandler, HttpError } from "../middleware/errorHandler";
@@ -54,6 +58,12 @@ const exportQuerySchema = z.object({
     .enum(["true", "false"])
     .transform((v) => v === "true")
     .optional(),
+});
+
+const appraisalsQuerySchema = z.object({
+  periodType: z.enum(["quarterly", "yearly"]).default("quarterly"),
+  year: z.coerce.number().int().min(2000).max(2100).optional(),
+  quarter: z.coerce.number().int().min(1).max(4).optional(),
 });
 
 function buildTargetScopeWhere(
@@ -246,7 +256,7 @@ reportsRouter.get(
   })
 );
 
-// Aggregated regional comparison visible to all roles (no cross-region rep PII).
+// Aggregated regional & global comparison visible to all roles (no cross-region rep PII).
 reportsRouter.get(
   "/regional-comparison",
   asyncHandler(async (req: AuthedRequest, res) => {
@@ -259,46 +269,90 @@ reportsRouter.get(
     const priorMonth = month === 1 ? 12 : month - 1;
     const priorYear = month === 1 ? year - 1 : year;
 
-    const [regions, currTargets, qtdTargets, priorTargets, currCollections] = await Promise.all([
-      prisma.region.findMany({ orderBy: { name: "asc" } }),
-      prisma.target.findMany({ where: { year, month } }),
-      prisma.target.findMany({
-        where: {
-          year,
-          month: { gte: quarterInfo.startMonth, lte: month },
-        },
-      }),
-      prisma.target.findMany({ where: { year: priorYear, month: priorMonth } }),
-      prisma.distributorCollectionMonthly.findMany({ where: { year, month } }),
-    ]);
+    const [regions, ytdTargets, priorTargets, ytdCollections, priorCollections] =
+      await Promise.all([
+        prisma.region.findMany({ orderBy: { name: "asc" } }),
+        prisma.target.findMany({ where: { year, month: { lte: month } } }),
+        prisma.target.findMany({ where: { year: priorYear, month: priorMonth } }),
+        prisma.distributorCollectionMonthly.findMany({
+          where: { year, month: { lte: month } },
+        }),
+        prisma.distributorCollectionMonthly.findMany({
+          where: { year: priorYear, month: priorMonth },
+        }),
+      ]);
 
-    const regionRows = regions.map((reg) => {
-      const cur = currTargets.filter((t) => t.regionId === reg.id);
-      const qtd = qtdTargets.filter((t) => t.regionId === reg.id);
-      const prior = priorTargets.filter((t) => t.regionId === reg.id);
-      const cols = currCollections.filter((c) => c.regionId === reg.id);
+    const buildMetrics = (regionId: string | null) => {
+      const matchTarget = (t: { regionId: string | null }) =>
+        regionId === null || t.regionId === regionId;
+      const matchCol = (c: { regionId: string | null }) =>
+        regionId === null || c.regionId === regionId;
+
+      const ytd = ytdTargets.filter(matchTarget);
+      const cur = ytd.filter((t) => t.month === month);
+      const qtd = ytd.filter((t) => t.month >= quarterInfo.startMonth && t.month <= month);
+      const prior = priorTargets.filter(matchTarget);
+
+      const ytdCols = ytdCollections.filter(matchCol);
+      const curCols = ytdCols.filter((c) => c.month === month);
+      const qtdCols = ytdCols.filter(
+        (c) => c.month >= quarterInfo.startMonth && c.month <= month
+      );
+      const priorCols = priorCollections.filter(matchCol);
 
       const salesTarget = cur.reduce((s, t) => s + Number(t.salesTarget), 0);
       const salesActual = cur.reduce((s, t) => s + Number(t.salesActual), 0);
       const priorActual = prior.reduce((s, t) => s + Number(t.salesActual), 0);
       const qtdTarget = qtd.reduce((s, t) => s + Number(t.salesTarget), 0);
       const qtdActual = qtd.reduce((s, t) => s + Number(t.salesActual), 0);
+      const ytdTarget = ytd.reduce((s, t) => s + Number(t.salesTarget), 0);
+      const ytdActual = ytd.reduce((s, t) => s + Number(t.salesActual), 0);
 
       const salesBilledKes =
-        cols.length > 0
-          ? cols.reduce((s, c) => s + Number(c.salesBilled), 0)
+        curCols.length > 0
+          ? curCols.reduce((s, c) => s + Number(c.salesBilled), 0)
           : cur.reduce((s, t) => s + (t.collectionTarget ? Number(t.collectionTarget) : 0), 0);
       const collectionsKes =
-        cols.length > 0
-          ? cols.reduce((s, c) => s + Number(c.collectionsReceived), 0)
+        curCols.length > 0
+          ? curCols.reduce((s, c) => s + Number(c.collectionsReceived), 0)
           : cur.reduce((s, t) => s + (t.collectionActual ? Number(t.collectionActual) : 0), 0);
 
+      const qtdSalesBilledKes =
+        qtdCols.length > 0
+          ? qtdCols.reduce((s, c) => s + Number(c.salesBilled), 0)
+          : qtd.reduce((s, t) => s + (t.collectionTarget ? Number(t.collectionTarget) : 0), 0);
+      const qtdCollectionsKes =
+        qtdCols.length > 0
+          ? qtdCols.reduce((s, c) => s + Number(c.collectionsReceived), 0)
+          : qtd.reduce((s, t) => s + (t.collectionActual ? Number(t.collectionActual) : 0), 0);
+
+      const priorBilledKes =
+        priorCols.length > 0
+          ? priorCols.reduce((s, c) => s + Number(c.salesBilled), 0)
+          : prior.reduce((s, t) => s + (t.collectionTarget ? Number(t.collectionTarget) : 0), 0);
+      const priorCollectionsKes =
+        priorCols.length > 0
+          ? priorCols.reduce((s, c) => s + Number(c.collectionsReceived), 0)
+          : prior.reduce((s, t) => s + (t.collectionActual ? Number(t.collectionActual) : 0), 0);
+
       const collectionRate = salesBilledKes > 0 ? collectionsKes / salesBilledKes : null;
+      const qtdCollectionRate =
+        qtdSalesBilledKes > 0 ? qtdCollectionsKes / qtdSalesBilledKes : null;
+      const priorCollectionRate =
+        priorBilledKes > 0 ? priorCollectionsKes / priorBilledKes : null;
+
+      const collectionRateMomPct =
+        collectionRate !== null && priorCollectionRate !== null && priorCollectionRate > 0
+          ? (collectionRate - priorCollectionRate) / priorCollectionRate
+          : null;
+      const collectionRateMomPts =
+        collectionRate !== null && priorCollectionRate !== null
+          ? collectionRate - priorCollectionRate
+          : null;
+
       const repIds = new Set(cur.map((t) => t.repId).filter((id): id is string => Boolean(id)));
 
       return {
-        regionId: reg.id,
-        regionName: reg.name,
         repCount: repIds.size,
         salesTarget,
         salesActual,
@@ -308,18 +362,38 @@ reportsRouter.get(
         qtdTarget,
         qtdActual,
         qtdAchievementPct: qtdTarget > 0 ? qtdActual / qtdTarget : null,
+        ytdTarget,
+        ytdActual,
+        ytdAchievementPct: ytdTarget > 0 ? ytdActual / ytdTarget : null,
         salesBilledKes,
         collectionsKes,
         collectionRate,
         actionTier: classifyCollectionRate(collectionRate),
-        isUserRegion: req.user!.regionId === reg.id,
+        qtdSalesBilledKes,
+        qtdCollectionsKes,
+        qtdCollectionRate,
+        qtdActionTier: classifyCollectionRate(qtdCollectionRate),
+        priorCollectionRate,
+        collectionRateMomPct,
+        collectionRateMomPts,
       };
-    });
+    };
+
+    const regionRows = regions.map((reg) => ({
+      regionId: reg.id,
+      regionName: reg.name,
+      isUserRegion: req.user!.regionId === reg.id,
+      ...buildMetrics(reg.id),
+    }));
 
     return res.json({
       year,
       month,
       quarter: `Q${quarterInfo.quarter}`,
+      global: {
+        regionName: "Global",
+        ...buildMetrics(null),
+      },
       regions: regionRows,
     });
   })
@@ -465,12 +539,17 @@ reportsRouter.get(
       throw new HttpError(403, "Insufficient permissions to view this sales rep");
     }
 
+    const priorMonth = month === 1 ? 12 : month - 1;
+    const priorYear = month === 1 ? year - 1 : year;
+
     const [
       ytdTargets,
       baselineTargets,
+      priorTargets,
       skuVolumes,
       dealerPerfs,
-      collections,
+      ytdCollections,
+      priorCollections,
       weeklySales,
       recentVisits,
     ] = await Promise.all([
@@ -484,6 +563,9 @@ reportsRouter.get(
           month: quarterInfo.baselineMonth,
         },
       }),
+      prisma.target.findMany({
+        where: { repId: rep.id, year: priorYear, month: priorMonth },
+      }),
       prisma.skuMonthlyVolume.findMany({
         where: { repId: rep.id, year, month },
         include: { sku: true },
@@ -495,9 +577,12 @@ reportsRouter.get(
         orderBy: { actual: "desc" },
       }),
       prisma.distributorCollectionMonthly.findMany({
-        where: { repId: rep.id, year, month },
+        where: { repId: rep.id, year, month: { lte: month } },
         include: { distributor: true },
         orderBy: { salesBilled: "desc" },
+      }),
+      prisma.distributorCollectionMonthly.findMany({
+        where: { repId: rep.id, year: priorYear, month: priorMonth },
       }),
       prisma.weeklySales.findMany({
         where: { repId: rep.id, year, month },
@@ -515,11 +600,50 @@ reportsRouter.get(
     const qtdTargets = ytdTargets.filter(
       (t) => t.month >= quarterInfo.startMonth && t.month <= month
     );
+    const collections = ytdCollections.filter((c) => c.month === month);
+    const qtdCols = ytdCollections.filter(
+      (c) => c.month >= quarterInfo.startMonth && c.month <= month
+    );
 
     const mtd = aggregateTargets(mtdTargets);
     const qtd = aggregateTargets(qtdTargets);
     const ytd = aggregateTargets(ytdTargets);
     const baseline = aggregateTargets(baselineTargets);
+    const prior = aggregateTargets(priorTargets);
+
+    if (collections.length > 0) {
+      const billed = collections.reduce((s, c) => s + Number(c.salesBilled), 0);
+      const collected = collections.reduce((s, c) => s + Number(c.collectionsReceived), 0);
+      mtd.collectionTarget = billed > 0 ? billed : null;
+      mtd.collectionActual = collected;
+      mtd.collectionRate = billed > 0 ? collected / billed : null;
+    }
+
+    if (qtdCols.length > 0) {
+      const billed = qtdCols.reduce((s, c) => s + Number(c.salesBilled), 0);
+      const collected = qtdCols.reduce((s, c) => s + Number(c.collectionsReceived), 0);
+      qtd.collectionTarget = billed > 0 ? billed : null;
+      qtd.collectionActual = collected;
+      qtd.collectionRate = billed > 0 ? collected / billed : null;
+    }
+
+    let priorCollectionRate = prior.collectionRate;
+    if (priorCollections.length > 0) {
+      const pBilled = priorCollections.reduce((s, c) => s + Number(c.salesBilled), 0);
+      const pCollected = priorCollections.reduce((s, c) => s + Number(c.collectionsReceived), 0);
+      priorCollectionRate = pBilled > 0 ? pCollected / pBilled : null;
+    }
+
+    const salesMomPct =
+      prior.salesActual > 0 ? (mtd.salesActual - prior.salesActual) / prior.salesActual : null;
+    const collectionRateMomPct =
+      mtd.collectionRate !== null && priorCollectionRate !== null && priorCollectionRate > 0
+        ? (mtd.collectionRate - priorCollectionRate) / priorCollectionRate
+        : null;
+    const collectionRateMomPts =
+      mtd.collectionRate !== null && priorCollectionRate !== null
+        ? mtd.collectionRate - priorCollectionRate
+        : null;
 
     const collectionByDistributor = new Map(
       collections.map((c) => [
@@ -588,7 +712,17 @@ reportsRouter.get(
         mtd,
         qtd,
         ytd,
+        priorMonth: {
+          year: priorYear,
+          month: priorMonth,
+          salesActual: prior.salesActual,
+          collectionRate: priorCollectionRate,
+        },
+        salesMomPct,
+        collectionRateMomPct,
+        collectionRateMomPts,
         collectionActionTier: classifyCollectionRate(mtd.collectionRate),
+        qtdCollectionActionTier: classifyCollectionRate(qtd.collectionRate),
       },
       skus: skuVolumes.map((s) => ({
         skuId: s.skuId,
@@ -1092,5 +1226,442 @@ reportsRouter.get(
     res.setHeader("Content-Type", mimeType);
     res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
     return res.sendFile(targetPath);
+  })
+);
+
+interface AppraisalWindow {
+  periodType: "quarterly" | "yearly";
+  year: number;
+  quarter: number | null;
+  label: string;
+  months: Array<{ year: number; month: number }>;
+  priorMonths: Array<{ year: number; month: number }>;
+  isComplete: boolean;
+}
+
+function buildAppraisalSummary(params: {
+  label: string;
+  id: string | null;
+  regionName?: string | null;
+  territoryName?: string | null;
+  months: Array<{ year: number; month: number }>;
+  priorMonths: Array<{ year: number; month: number }>;
+  targets: Array<{
+    repId: string | null;
+    regionId: string | null;
+    year: number;
+    month: number;
+    salesTarget: Prisma.Decimal;
+    salesActual: Prisma.Decimal;
+    collectionTarget: Prisma.Decimal | null;
+    collectionActual: Prisma.Decimal | null;
+  }>;
+  collections: Array<{
+    repId: string | null;
+    regionId: string | null;
+    year: number;
+    month: number;
+    salesBilled: Prisma.Decimal;
+    collectionsReceived: Prisma.Decimal;
+  }>;
+  dealerPerfs: Array<{
+    distributorId: string;
+    repId: string | null;
+    regionId: string | null;
+    year: number;
+    month: number;
+    actual: Prisma.Decimal;
+  }>;
+  filterByRegionId?: string;
+  filterByRepId?: string;
+}) {
+  const inMonths = (
+    item: { year: number; month: number },
+    list: Array<{ year: number; month: number }>
+  ) => list.some((m) => m.year === item.year && m.month === item.month);
+
+  const matchScope = (item: { regionId: string | null; repId: string | null }) =>
+    (params.filterByRegionId === undefined || item.regionId === params.filterByRegionId) &&
+    (params.filterByRepId === undefined || item.repId === params.filterByRepId);
+
+  const curTargets = params.targets.filter(
+    (t) => matchScope(t) && inMonths(t, params.months)
+  );
+  const curCols = params.collections.filter(
+    (c) => matchScope(c) && inMonths(c, params.months)
+  );
+
+  const salesTarget = curTargets.reduce((s, t) => s + Number(t.salesTarget), 0);
+  const salesActual = curTargets.reduce((s, t) => s + Number(t.salesActual), 0);
+  const salesAchievementPct = salesTarget > 0 ? salesActual / salesTarget : null;
+  const salesKpi = scoreSalesKpi(salesAchievementPct);
+
+  const salesBilledKes =
+    curCols.length > 0
+      ? curCols.reduce((s, c) => s + Number(c.salesBilled), 0)
+      : curTargets.reduce(
+          (s, t) => s + (t.collectionTarget ? Number(t.collectionTarget) : 0),
+          0
+        );
+  const collectionsKes =
+    curCols.length > 0
+      ? curCols.reduce((s, c) => s + Number(c.collectionsReceived), 0)
+      : curTargets.reduce(
+          (s, t) => s + (t.collectionActual ? Number(t.collectionActual) : 0),
+          0
+        );
+  const collectionRate = salesBilledKes > 0 ? collectionsKes / salesBilledKes : null;
+  const colKpi = scoreCollectionRate(collectionRate);
+
+  const countActiveOutlets = (monthList: Array<{ year: number; month: number }>) => {
+    if (monthList.length === 0) return 0;
+    const monthsByDist = new Map<string, Set<string>>();
+    for (const dp of params.dealerPerfs) {
+      if (!matchScope(dp) || Number(dp.actual) <= 0 || !inMonths(dp, monthList)) continue;
+      const set = monthsByDist.get(dp.distributorId) ?? new Set<string>();
+      set.add(`${dp.year}-${dp.month}`);
+      monthsByDist.set(dp.distributorId, set);
+    }
+    const threshold = Math.min(2, monthList.length);
+    let active = 0;
+    for (const s of monthsByDist.values()) {
+      if (s.size >= threshold) active += 1;
+    }
+    return active;
+  };
+
+  const currActiveOutlets = countActiveOutlets(params.months);
+  const priorActiveOutlets = countActiveOutlets(params.priorMonths);
+  const outletKpi = scoreOutletGrowth(currActiveOutlets, priorActiveOutlets);
+  const overall = computeOverallAppraisal(
+    salesKpi.points,
+    colKpi.points,
+    outletKpi.points
+  );
+
+  return {
+    id: params.id,
+    name: params.label,
+    region: params.regionName ?? null,
+    territory: params.territoryName ?? null,
+    salesTarget,
+    salesActual,
+    salesAchievementPct,
+    salesPoints: salesKpi.points,
+    salesRating: salesKpi.rating,
+    salesBilledKes,
+    collectionsKes,
+    collectionRate,
+    collectionPoints: colKpi.points,
+    collectionRating: colKpi.rating,
+    priorActiveOutlets,
+    currActiveOutlets,
+    outletGrowthPct: outletKpi.growthPct,
+    outletPoints: outletKpi.points,
+    outletRating: outletKpi.rating,
+    totalScore: overall.totalScore,
+    maxScore: overall.maxScore,
+    scorePct: overall.scorePct,
+    overallRating: overall.overallRating,
+  };
+}
+
+// Role-based Quarterly & Yearly Appraisals (matching Sheet 15 scoring rubric).
+reportsRouter.get(
+  "/appraisals",
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const query = appraisalsQuerySchema.parse(req.query);
+
+    const distinctPeriods = await prisma.target.findMany({
+      distinct: ["year", "month"],
+      select: { year: true, month: true },
+      orderBy: [{ year: "desc" }, { month: "desc" }],
+    });
+
+    const quarterMap = new Map<string, { year: number; quarter: number; months: number[] }>();
+    const yearMap = new Map<number, number[]>();
+
+    for (const p of distinctPeriods) {
+      const q = Math.floor((p.month - 1) / 3) + 1;
+      const qKey = `${p.year}-Q${q}`;
+      const qEntry = quarterMap.get(qKey) ?? { year: p.year, quarter: q, months: [] };
+      qEntry.months.push(p.month);
+      quarterMap.set(qKey, qEntry);
+
+      const yList = yearMap.get(p.year) ?? [];
+      yList.push(p.month);
+      yearMap.set(p.year, yList);
+    }
+
+    const availableQuarters = Array.from(quarterMap.values())
+      .map((q) => ({
+        year: q.year,
+        quarter: q.quarter,
+        label: `Q${q.quarter} ${q.year}`,
+        monthsPresent: [...q.months].sort((a, b) => a - b),
+        isComplete: q.months.length === 3,
+      }))
+      .sort((a, b) => b.year - a.year || b.quarter - a.quarter);
+
+    const availableYears = Array.from(yearMap.entries())
+      .map(([y, months]) => ({
+        year: y,
+        label: `FY ${y}`,
+        monthsPresent: [...months].sort((a, b) => a - b),
+        isComplete: months.length === 12,
+      }))
+      .sort((a, b) => b.year - a.year);
+
+    const toQuarterWindow = (year: number, quarter: number): AppraisalWindow => {
+      const startMonth = (quarter - 1) * 3 + 1;
+      const months = [startMonth, startMonth + 1, startMonth + 2].map((m) => ({
+        year,
+        month: m,
+      }));
+      const priorQ = quarter === 1 ? 4 : quarter - 1;
+      const priorY = quarter === 1 ? year - 1 : year;
+      const priorStart = (priorQ - 1) * 3 + 1;
+      const priorMonths = [priorStart, priorStart + 1, priorStart + 2].map((m) => ({
+        year: priorY,
+        month: m,
+      }));
+      const match = availableQuarters.find((q) => q.year === year && q.quarter === quarter);
+      return {
+        periodType: "quarterly",
+        year,
+        quarter,
+        label: `Q${quarter} ${year}`,
+        months,
+        priorMonths,
+        isComplete: match?.isComplete ?? false,
+      };
+    };
+
+    const toYearWindow = (year: number): AppraisalWindow => {
+      const months = Array.from({ length: 12 }, (_, idx) => ({ year, month: idx + 1 }));
+      const priorMonths = Array.from({ length: 12 }, (_, idx) => ({
+        year: year - 1,
+        month: idx + 1,
+      }));
+      const match = availableYears.find((y) => y.year === year);
+      return {
+        periodType: "yearly",
+        year,
+        quarter: null,
+        label: `FY ${year}`,
+        months,
+        priorMonths,
+        isComplete: match?.isComplete ?? false,
+      };
+    };
+
+    const now = new Date();
+    let selectedWindow: AppraisalWindow;
+    if (query.periodType === "quarterly") {
+      if (query.year !== undefined && query.quarter !== undefined) {
+        selectedWindow = toQuarterWindow(query.year, query.quarter);
+      } else {
+        const defaultQ =
+          availableQuarters.find((q) => q.isComplete) ??
+          availableQuarters[0] ?? {
+            year: now.getUTCFullYear(),
+            quarter: Math.floor(now.getUTCMonth() / 3) + 1,
+          };
+        selectedWindow = toQuarterWindow(defaultQ.year, defaultQ.quarter);
+      }
+    } else {
+      const targetYear =
+        query.year ?? availableYears[0]?.year ?? now.getUTCFullYear();
+      selectedWindow = toYearWindow(targetYear);
+    }
+
+    const actor = req.user!;
+    const targetScope: Prisma.TargetWhereInput =
+      actor.role === "rep"
+        ? { repId: actor.id }
+        : actor.role === "regional_manager"
+        ? { regionId: actor.regionId ?? "__none__" }
+        : {};
+    const colScope: Prisma.DistributorCollectionMonthlyWhereInput =
+      actor.role === "rep"
+        ? { repId: actor.id }
+        : actor.role === "regional_manager"
+        ? { regionId: actor.regionId ?? "__none__" }
+        : {};
+    const dealerScope: Prisma.DealerMonthlyPerformanceWhereInput =
+      actor.role === "rep"
+        ? { repId: actor.id }
+        : actor.role === "regional_manager"
+        ? { regionId: actor.regionId ?? "__none__" }
+        : {};
+
+    const [regions, reps, allTargets, allCollections, allDealerPerfs] =
+      await Promise.all([
+        prisma.region.findMany({
+          where:
+            actor.role === "regional_manager"
+              ? { id: actor.regionId ?? "__none__" }
+              : actor.role === "rep"
+              ? { id: "__none__" }
+              : {},
+          orderBy: { name: "asc" },
+        }),
+        prisma.user.findMany({
+          where: {
+            role: "rep",
+            ...(actor.role === "rep"
+              ? { id: actor.id }
+              : actor.role === "regional_manager"
+              ? { regionId: actor.regionId ?? "__none__" }
+              : {}),
+          },
+          select: {
+            id: true,
+            name: true,
+            regionId: true,
+            region: { select: { name: true } },
+            territory: { select: { name: true } },
+          },
+          orderBy: { name: "asc" },
+        }),
+        prisma.target.findMany({ where: targetScope }),
+        prisma.distributorCollectionMonthly.findMany({ where: colScope }),
+        prisma.dealerMonthlyPerformance.findMany({
+          where: dealerScope,
+          select: {
+            distributorId: true,
+            repId: true,
+            regionId: true,
+            year: true,
+            month: true,
+            actual: true,
+          },
+        }),
+      ]);
+
+    const canViewNational =
+      actor.role === "csuite" ||
+      actor.role === "national_manager" ||
+      actor.role === "admin";
+
+    const national = canViewNational
+      ? buildAppraisalSummary({
+          id: "national",
+          label: "National / Global",
+          months: selectedWindow.months,
+          priorMonths: selectedWindow.priorMonths,
+          targets: allTargets,
+          collections: allCollections,
+          dealerPerfs: allDealerPerfs,
+        })
+      : null;
+
+    const regionRows =
+      actor.role === "rep"
+        ? []
+        : regions.map((reg) =>
+            buildAppraisalSummary({
+              id: reg.id,
+              label: reg.name,
+              regionName: reg.name,
+              months: selectedWindow.months,
+              priorMonths: selectedWindow.priorMonths,
+              targets: allTargets,
+              collections: allCollections,
+              dealerPerfs: allDealerPerfs,
+              filterByRegionId: reg.id,
+            })
+          );
+
+    const activeRepIdsInPeriod = new Set(
+      allTargets
+        .filter(
+          (t) =>
+            t.repId &&
+            selectedWindow.months.some(
+              (m) => m.year === t.year && m.month === t.month
+            )
+        )
+        .map((t) => t.repId!)
+    );
+
+    const repRows = reps
+      .filter((r) => activeRepIdsInPeriod.has(r.id) || actor.role === "rep")
+      .map((r) =>
+        buildAppraisalSummary({
+          id: r.id,
+          label: r.name,
+          regionName: r.region?.name ?? "Unassigned",
+          territoryName: r.territory?.name ?? "Unassigned",
+          months: selectedWindow.months,
+          priorMonths: selectedWindow.priorMonths,
+          targets: allTargets,
+          collections: allCollections,
+          dealerPerfs: allDealerPerfs,
+          filterByRepId: r.id,
+        })
+      )
+      .sort((a, b) => b.totalScore - a.totalScore || b.salesActual - a.salesActual);
+
+    const historyWindows: AppraisalWindow[] = [
+      ...availableQuarters.map((q) => toQuarterWindow(q.year, q.quarter)),
+      ...availableYears.map((y) => toYearWindow(y.year)),
+    ];
+
+    const historyFilter =
+      actor.role === "rep"
+        ? { filterByRepId: actor.id, label: reps[0]?.name ?? "My Appraisal" }
+        : actor.role === "regional_manager"
+        ? {
+            filterByRegionId: actor.regionId ?? "__none__",
+            label: regions[0]?.name ?? "My Region",
+          }
+        : { label: "National / Global" };
+
+    const history = historyWindows.map((win) => {
+      const summary = buildAppraisalSummary({
+        id: win.label,
+        label: historyFilter.label,
+        months: win.months,
+        priorMonths: win.priorMonths,
+        targets: allTargets,
+        collections: allCollections,
+        dealerPerfs: allDealerPerfs,
+        filterByRegionId: historyFilter.filterByRegionId,
+        filterByRepId: historyFilter.filterByRepId,
+      });
+      return {
+        periodType: win.periodType,
+        year: win.year,
+        quarter: win.quarter,
+        label: win.label,
+        isComplete: win.isComplete,
+        salesTarget: summary.salesTarget,
+        salesActual: summary.salesActual,
+        salesAchievementPct: summary.salesAchievementPct,
+        collectionRate: summary.collectionRate,
+        outletGrowthPct: summary.outletGrowthPct,
+        totalScore: summary.totalScore,
+        maxScore: summary.maxScore,
+        scorePct: summary.scorePct,
+        overallRating: summary.overallRating,
+      };
+    });
+
+    return res.json({
+      periodType: selectedWindow.periodType,
+      selectedPeriod: {
+        year: selectedWindow.year,
+        quarter: selectedWindow.quarter,
+        label: selectedWindow.label,
+        isComplete: selectedWindow.isComplete,
+      },
+      availableQuarters,
+      availableYears,
+      national,
+      regions: regionRows,
+      reps: repRows,
+      history,
+    });
   })
 );
