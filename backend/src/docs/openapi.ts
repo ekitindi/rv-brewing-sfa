@@ -334,6 +334,39 @@ export const openApiSpec = {
         responses: { "200": { description: "Outlet activity rollup" } },
       },
     },
+    "/reports/sku-sellthrough": {
+      get: {
+        tags: ["Reports"],
+        summary: "SKU-level sell-through boxes and revenue for a period",
+        parameters: [
+          { name: "year", in: "query", schema: { type: "integer" } },
+          { name: "month", in: "query", schema: { type: "integer" } },
+        ],
+        responses: { "200": { description: "SKU sell-through rows" } },
+      },
+    },
+    "/reports/competitor-intel": {
+      get: {
+        tags: ["Reports"],
+        summary: "Share-of-shelf and competitor observations rollup for a period",
+        parameters: [
+          { name: "year", in: "query", schema: { type: "integer" } },
+          { name: "month", in: "query", schema: { type: "integer" } },
+        ],
+        responses: { "200": { description: "Competitor intelligence rollup" } },
+      },
+    },
+    "/reports/coverage": {
+      get: {
+        tags: ["Reports"],
+        summary: "Outlet visit coverage and overdue-visit compliance",
+        parameters: [
+          { name: "year", in: "query", schema: { type: "integer" } },
+          { name: "month", in: "query", schema: { type: "integer" } },
+        ],
+        responses: { "200": { description: "Outlet coverage rows and summary" } },
+      },
+    },
     "/import/legacy-data": {
       post: {
         tags: ["Import"],

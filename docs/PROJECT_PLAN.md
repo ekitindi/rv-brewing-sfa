@@ -133,25 +133,14 @@ script for this).
 See [`docs/TESTING_AND_TRACKING.md`](TESTING_AND_TRACKING.md) for how to track progress and test all endpoints locally.
 
 ### Phase 2 — Web Dashboards (3–4 weeks, can overlap with Phase 3)
-1. Scaffold React + Vite + Tailwind project (`web-dashboard/`).
-2. Build shared component library: nav shell, role-based routing, auth screens.
-3. **Rep dashboard**: today's/this-week's visit list, personal MTD/QTD performance vs
-   target, SKU-level sell-through, outlet list with last-visit date, ability to view
-   (not edit) their own historical reports.
-4. **Regional/National manager dashboard**: team roster performance table, region
-   drill-down using the SVG Kenya map (port the map + drill-down logic already built
-   in the standalone dashboard project into this app as a component), competitor
-   intelligence rollup, outlet coverage/visit-frequency compliance view.
-5. **C-suite dashboard**: company-wide KPI summary, quarterly/annual appraisal view
-   (directly reproducing the QTD-achievement, collection-rate, and churn logic from
-   the legacy PPTX generator, but live and clickable instead of a static deck),
-   exportable PDF/PPTX snapshot for board meetings.
-6. Map component: embed the existing SVG Kenya map, wire it to live territory-level
-   aggregates from the API (colour-coded by achievement %, click to drill into a
-   territory/rep).
-7. "Export like before" button: calls the Python reporting microservice (Phase 1
-   item 5's logic, exposed as an endpoint) to generate the familiar Excel/PPTX outputs
-   on demand, for anyone who still wants the deck format for a specific meeting.
+1. [x] Scaffold React + Vite + Tailwind project (`web-dashboard/`).
+2. [x] Build shared component library: nav shell (`Layout`), role-based routing, auth screens + refresh-token session handling, KPI cards, and action-tier badges.
+3. [x] **Rep dashboard (`/rep`)**: recent visit list, personal MTD/QTD/YTD performance vs target, SKU-level sell-through chart & breakdown, and outlet list with last-visit date & overdue status.
+4. [x] **Regional/National manager dashboard (`/manager`)**: team roster performance table, region drill-down using the interactive SVG Kenya map, competitor intelligence & Share-of-Shelf rollup, and outlet coverage/visit-frequency compliance view.
+5. [x] **C-suite dashboard (`/executive`)**: company-wide KPI summary, MTD/QTD/YTD & payment-method charts, quarterly growth vs prior-quarter baseline, distributor churn watch, and print/PDF + CSV snapshot export.
+6. [x] Map component (`KenyaMap`): interactive SVG Kenya map wired to live regional achievement aggregates from `/reports/achievement` (colour-coded by achievement %, click to drill into a region).
+7. [~] "Export like before" buttons (`Export XLSX` / `Export PPTX`): UI buttons wired to `/reports/export/:format` with graceful status notice; Python reporting microservice itself remains optional/pending.
+8. [x] **Admin setup page (`/admin`)**: manage users, monthly targets, and product SKUs.
 
 ### Phase 3 — Mobile App (4–6 weeks, the largest phase)
 1. Scaffold Flutter project (`mobile-app/`), set up local SQLite schema (`drift`)

@@ -50,6 +50,7 @@ jest.mock("../lib/prisma", () => ({
       create: jest.fn(),
     },
     deliverySKU: {
+      findMany: jest.fn(),
       create: jest.fn(),
     },
     collection: {
@@ -424,6 +425,99 @@ describe("Phase 1 API endpoints", () => {
           where: expect.objectContaining({ repId: REP_ID }),
         })
       );
+    });
+
+    it("returns SKU sell-through, competitor intel, and outlet coverage with role scoping", async () => {
+      const repToken = makeToken({ id: REP_ID, role: "rep" });
+
+      mockPrisma.deliverySKU.findMany.mockResolvedValueOnce([
+        {
+          skuId: SKU_ID,
+          boxesDelivered: "5",
+          lineTotal: "6000",
+          sku: { name: "SUPA #2", code: "SUPA-02", uom: "box" },
+        },
+        {
+          skuId: SKU_ID,
+          boxesDelivered: "3",
+          lineTotal: "3600",
+          sku: { name: "SUPA #2", code: "SUPA-02", uom: "box" },
+        },
+      ]);
+
+      const skuRes = await request(app)
+        .get("/reports/sku-sellthrough?year=2026&month=12")
+        .set("Authorization", `Bearer ${repToken}`);
+      expect(skuRes.status).toBe(200);
+      expect(skuRes.body.rows).toEqual([
+        {
+          skuId: SKU_ID,
+          skuName: "SUPA #2",
+          skuCode: "SUPA-02",
+          uom: "box",
+          totalBoxes: 8,
+          totalValue: 9600,
+          deliveryCount: 2,
+        },
+      ]);
+      expect(mockPrisma.deliverySKU.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ repId: REP_ID }),
+        })
+      );
+
+      mockPrisma.visit.findMany.mockResolvedValueOnce([
+        {
+          id: "v-1",
+          visitDatetime: new Date("2026-12-01T10:00:00Z"),
+          outlet: {
+            name: "Kibandaski Bar",
+            territory: { name: "Nairobi", region: { name: "Central" } },
+          },
+          shareOfShelf: { ourFacings: 8, totalFacings: 20 },
+          competitorObs: [
+            {
+              competitorBrand: "Tusker",
+              competitorSku: "500ml",
+              shelfFacings: 12,
+              priceObserved: "250",
+              promoNotes: "Cooler branding",
+            },
+          ],
+        },
+      ]);
+
+      const intelRes = await request(app)
+        .get("/reports/competitor-intel?year=2026&month=12")
+        .set("Authorization", `Bearer ${repToken}`);
+      expect(intelRes.status).toBe(200);
+      expect(intelRes.body.shareOfShelf.avgSharePct).toBeCloseTo(0.4);
+      expect(intelRes.body.competitors[0]).toEqual({
+        competitorBrand: "Tusker",
+        observationCount: 1,
+        totalFacings: 12,
+        avgPriceObserved: 250,
+        latestPromoNote: "Cooler branding",
+      });
+
+      mockPrisma.outlet.findMany.mockResolvedValueOnce([
+        {
+          id: OUTLET_ID,
+          name: "Kibandaski Bar",
+          outletType: "bar",
+          assignedRep: { id: REP_ID, name: "Faith Njeri" },
+          territory: { name: "Nairobi", region: { name: "Central" } },
+          visits: [{ id: "v-1", visitDatetime: new Date("2026-12-01T10:00:00Z") }],
+        },
+      ]);
+
+      const coverageRes = await request(app)
+        .get("/reports/coverage?year=2026&month=12")
+        .set("Authorization", `Bearer ${repToken}`);
+      expect(coverageRes.status).toBe(200);
+      expect(coverageRes.body.summary.totalOutlets).toBe(1);
+      expect(coverageRes.body.summary.visitedInPeriod).toBe(1);
+      expect(coverageRes.body.rows[0].visitsInPeriod).toBe(1);
     });
   });
 
