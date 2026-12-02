@@ -116,8 +116,8 @@ collectionsRouter.post(
   })
 );
 
-// Aggregate collection rate — same threshold logic as the legacy script's
-// Collections Action Plan slide (see docs/DATA_DICTIONARY.md).
+// Aggregate collection rate — combines live mobile collections with monthly
+// DistributorCollectionMonthly records from master_sales_data.xlsx.
 collectionsRouter.get(
   "/summary",
   asyncHandler(async (req: AuthedRequest, res) => {
@@ -159,10 +159,10 @@ collectionsRouter.get(
       bank_transfer: 0,
     };
 
-    let totalCollected = 0;
+    let liveTotal = 0;
     for (const c of collections) {
       const amt = Number(c.amount);
-      totalCollected += amt;
+      liveTotal += amt;
       byPaymentMethod[c.paymentMethod] += amt;
     }
 
@@ -171,6 +171,29 @@ collectionsRouter.get(
     const targetMonth = query.month ?? now.getUTCMonth() + 1;
 
     const { role, id, regionId } = req.user!;
+    const monthlyScope: Prisma.DistributorCollectionMonthlyWhereInput =
+      role === "rep"
+        ? { repId: id }
+        : role === "regional_manager"
+        ? { regionId: regionId ?? "__none__" }
+        : role === "national_manager" || role === "csuite" || role === "admin"
+        ? {}
+        : { repId: id };
+
+    const monthlyRows = await prisma.distributorCollectionMonthly.findMany({
+      where: {
+        ...monthlyScope,
+        year: targetYear,
+        ...(query.month !== undefined || query.year === undefined ? { month: targetMonth } : {}),
+      },
+    });
+
+    const monthlyBilled = monthlyRows.reduce((s, r) => s + Number(r.salesBilled), 0);
+    const monthlyCollected = monthlyRows.reduce(
+      (s, r) => s + Number(r.collectionsReceived),
+      0
+    );
+
     const targetScope: Prisma.TargetWhereInput =
       role === "rep"
         ? { repId: id }
@@ -188,15 +211,24 @@ collectionsRouter.get(
       },
     });
 
-    const collectionTarget = targets.reduce(
+    const targetBilled = targets.reduce(
       (sum, t) => sum + (t.collectionTarget ? Number(t.collectionTarget) : 0),
       0
     );
+
+    const totalCollected = monthlyRows.length > 0 ? monthlyCollected + liveTotal : liveTotal;
+    const effectiveCount = collections.length + monthlyRows.length;
+    const collectionTarget = monthlyBilled > 0 ? monthlyBilled : targetBilled;
     const collectionRate = collectionTarget > 0 ? totalCollected / collectionTarget : null;
+
+    if (monthlyRows.length > 0 && liveTotal === 0) {
+      byPaymentMethod.bank_transfer = monthlyCollected;
+    }
 
     return res.json({
       totalCollected,
-      count: collections.length,
+      salesBilled: collectionTarget > 0 ? collectionTarget : null,
+      count: effectiveCount,
       byPaymentMethod,
       collectionTarget: collectionTarget > 0 ? collectionTarget : null,
       collectionRate,

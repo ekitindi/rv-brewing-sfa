@@ -11,7 +11,7 @@ jest.mock("../lib/prisma", () => ({
     user: {
       findUnique: jest.fn(),
       findFirst: jest.fn(),
-      findMany: jest.fn(),
+      findMany: jest.fn().mockResolvedValue([]),
       create: jest.fn(),
       upsert: jest.fn(),
       update: jest.fn(),
@@ -24,46 +24,65 @@ jest.mock("../lib/prisma", () => ({
     },
     region: {
       findUnique: jest.fn(),
-      findMany: jest.fn(),
+      findMany: jest.fn().mockResolvedValue([]),
       create: jest.fn(),
+      update: jest.fn(),
     },
     territory: {
       findUnique: jest.fn(),
+      findMany: jest.fn().mockResolvedValue([]),
       create: jest.fn(),
+      update: jest.fn(),
     },
     sKU: {
-      findMany: jest.fn(),
+      findMany: jest.fn().mockResolvedValue([]),
       upsert: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
     },
     outlet: {
-      findMany: jest.fn(),
+      findMany: jest.fn().mockResolvedValue([]),
       findUnique: jest.fn(),
       findFirst: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
     },
     visit: {
-      findMany: jest.fn(),
+      findMany: jest.fn().mockResolvedValue([]),
       findUnique: jest.fn(),
       create: jest.fn(),
     },
     deliverySKU: {
-      findMany: jest.fn(),
+      findMany: jest.fn().mockResolvedValue([]),
       create: jest.fn(),
     },
     collection: {
-      findMany: jest.fn(),
+      findMany: jest.fn().mockResolvedValue([]),
       create: jest.fn(),
     },
     target: {
-      findMany: jest.fn(),
+      findMany: jest.fn().mockResolvedValue([]),
       findUnique: jest.fn(),
       upsert: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
       delete: jest.fn(),
+    },
+    skuMonthlyVolume: {
+      findMany: jest.fn().mockResolvedValue([]),
+      upsert: jest.fn(),
+    },
+    dealerMonthlyPerformance: {
+      findMany: jest.fn().mockResolvedValue([]),
+      upsert: jest.fn(),
+    },
+    distributorCollectionMonthly: {
+      findMany: jest.fn().mockResolvedValue([]),
+      upsert: jest.fn(),
+    },
+    weeklySales: {
+      findMany: jest.fn().mockResolvedValue([]),
+      upsert: jest.fn(),
     },
   },
 }));
@@ -80,6 +99,10 @@ const mockPrisma = prisma as unknown as {
   deliverySKU: Record<string, jest.Mock>;
   collection: Record<string, jest.Mock>;
   target: Record<string, jest.Mock>;
+  skuMonthlyVolume: Record<string, jest.Mock>;
+  dealerMonthlyPerformance: Record<string, jest.Mock>;
+  distributorCollectionMonthly: Record<string, jest.Mock>;
+  weeklySales: Record<string, jest.Mock>;
 };
 
 function makeToken(payload: {
@@ -242,6 +265,50 @@ describe("Phase 1 API endpoints", () => {
       expect(createRes.status).toBe(201);
       expect(createRes.body.id).toBe(OTHER_REP_ID);
       expect(createRes.body.passwordHash).toBeUndefined();
+    });
+
+    it("lets national_manager create reps/regional managers but blocks admin/csuite creation", async () => {
+      const nmToken = makeToken({ id: ADMIN_ID, role: "national_manager" });
+
+      const forbiddenAdmin = await request(app)
+        .post("/users")
+        .set("Authorization", `Bearer ${nmToken}`)
+        .send({
+          name: "Rogue Admin",
+          phone: "0799999999",
+          password: "password123",
+          role: "admin",
+        });
+      expect(forbiddenAdmin.status).toBe(403);
+
+      mockPrisma.user.create.mockResolvedValueOnce({
+        id: OTHER_REP_ID,
+        name: "Field Rep",
+        phone: "0733333333",
+        email: null,
+        role: "rep",
+        externalId: null,
+        regionId: REGION_A_ID,
+        territoryId: TERRITORY_ID,
+        region: { id: REGION_A_ID, name: "Central" },
+        territory: { id: TERRITORY_ID, name: "Nairobi" },
+        active: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+      const okRep = await request(app)
+        .post("/users")
+        .set("Authorization", `Bearer ${nmToken}`)
+        .send({
+          name: "Field Rep",
+          phone: "0733333333",
+          password: "password123",
+          role: "rep",
+          regionId: REGION_A_ID,
+          territoryId: TERRITORY_ID,
+        });
+      expect(okRep.status).toBe(201);
     });
   });
 
@@ -430,6 +497,7 @@ describe("Phase 1 API endpoints", () => {
     it("returns SKU sell-through, competitor intel, and outlet coverage with role scoping", async () => {
       const repToken = makeToken({ id: REP_ID, role: "rep" });
 
+      mockPrisma.skuMonthlyVolume.findMany.mockResolvedValueOnce([]);
       mockPrisma.deliverySKU.findMany.mockResolvedValueOnce([
         {
           skuId: SKU_ID,
@@ -519,6 +587,101 @@ describe("Phase 1 API endpoints", () => {
       expect(coverageRes.body.summary.visitedInPeriod).toBe(1);
       expect(coverageRes.body.rows[0].visitsInPeriod).toBe(1);
     });
+
+    it("provides regional comparison & rep leaderboard to all roles and enforces rep-detail RBAC", async () => {
+      const rmToken = makeToken({
+        id: ADMIN_ID,
+        role: "regional_manager",
+        regionId: REGION_A_ID,
+      });
+
+      mockPrisma.region.findMany.mockResolvedValueOnce([
+        { id: REGION_A_ID, name: "Central" },
+        { id: REGION_B_ID, name: "Western Kenya" },
+      ]);
+      mockPrisma.target.findMany
+        .mockResolvedValueOnce([
+          { regionId: REGION_A_ID, repId: REP_ID, salesTarget: "1000", salesActual: "900" },
+          { regionId: REGION_B_ID, repId: OTHER_REP_ID, salesTarget: "1000", salesActual: "700" },
+        ])
+        .mockResolvedValueOnce([
+          { regionId: REGION_A_ID, repId: REP_ID, salesTarget: "1000", salesActual: "900" },
+        ])
+        .mockResolvedValueOnce([]);
+      mockPrisma.distributorCollectionMonthly.findMany.mockResolvedValueOnce([]);
+
+      const regCompRes = await request(app)
+        .get("/reports/regional-comparison?year=2026&month=10")
+        .set("Authorization", `Bearer ${rmToken}`);
+      expect(regCompRes.status).toBe(200);
+      expect(regCompRes.body.regions).toHaveLength(2);
+
+      // Regional manager cannot inspect another region's rep detail
+      mockPrisma.user.findUnique.mockResolvedValueOnce({
+        id: OTHER_REP_ID,
+        name: "Other Region Rep",
+        phone: "0744444444",
+        role: "rep",
+        regionId: REGION_B_ID,
+        territoryId: TERRITORY_ID,
+        region: { id: REGION_B_ID, name: "Western Kenya" },
+        territory: { id: TERRITORY_ID, name: "Kisii" },
+      });
+
+      const forbiddenDetail = await request(app)
+        .get(`/reports/rep-detail/${OTHER_REP_ID}?year=2026&month=10`)
+        .set("Authorization", `Bearer ${rmToken}`);
+      expect(forbiddenDetail.status).toBe(403);
+
+      // Rep can view company-wide leaderboard but not another rep's detail
+      const repToken = makeToken({ id: REP_ID, role: "rep", regionId: REGION_A_ID });
+      mockPrisma.target.findMany
+        .mockResolvedValueOnce([
+          {
+            repId: OTHER_REP_ID,
+            salesTarget: "1000",
+            salesActual: "950",
+            collectionTarget: "100000",
+            collectionActual: "90000",
+            rep: { id: OTHER_REP_ID, name: "Top Rep" },
+            region: { id: REGION_B_ID, name: "Western Kenya" },
+            territory: { id: TERRITORY_ID, name: "Kisii" },
+          },
+          {
+            repId: REP_ID,
+            salesTarget: "1000",
+            salesActual: "800",
+            collectionTarget: "100000",
+            collectionActual: "75000",
+            rep: { id: REP_ID, name: "Me" },
+            region: { id: REGION_A_ID, name: "Central" },
+            territory: { id: TERRITORY_ID, name: "Nairobi" },
+          },
+        ])
+        .mockResolvedValueOnce([]);
+
+      const lbRes = await request(app)
+        .get("/reports/rep-leaderboard?year=2026&month=10")
+        .set("Authorization", `Bearer ${repToken}`);
+      expect(lbRes.status).toBe(200);
+      expect(lbRes.body.summary.currentUserRank).toBe(2);
+      expect(lbRes.body.rows[1].isCurrentUser).toBe(true);
+
+      mockPrisma.user.findUnique.mockResolvedValueOnce({
+        id: OTHER_REP_ID,
+        name: "Top Rep",
+        phone: "0744444444",
+        role: "rep",
+        regionId: REGION_B_ID,
+        territoryId: TERRITORY_ID,
+        region: { id: REGION_B_ID, name: "Western Kenya" },
+        territory: { id: TERRITORY_ID, name: "Kisii" },
+      });
+      const repForbidden = await request(app)
+        .get(`/reports/rep-detail/${OTHER_REP_ID}?year=2026&month=10`)
+        .set("Authorization", `Bearer ${repToken}`);
+      expect(repForbidden.status).toBe(403);
+    });
   });
 
   describe("Legacy Import (/import/legacy-data)", () => {
@@ -530,14 +693,17 @@ describe("Phase 1 API endpoints", () => {
         .send({ repData: [{ Rep: "Jane", Year: 2026, Month: 1 }] });
       expect(forbidden.status).toBe(403);
 
-      mockPrisma.region.findUnique.mockResolvedValueOnce(null);
       mockPrisma.region.create.mockResolvedValueOnce({ id: REGION_A_ID, name: "Central" });
-      mockPrisma.territory.findUnique.mockResolvedValueOnce(null);
       mockPrisma.territory.create.mockResolvedValueOnce({ id: TERRITORY_ID, name: "Nairobi" });
-      mockPrisma.user.findFirst.mockResolvedValueOnce(null);
-      mockPrisma.user.upsert.mockResolvedValueOnce({ id: REP_ID, name: "Jane" });
+      mockPrisma.user.upsert.mockResolvedValueOnce({
+        id: REP_ID,
+        name: "Jane",
+        regionId: REGION_A_ID,
+        territoryId: TERRITORY_ID,
+      });
       mockPrisma.target.upsert.mockResolvedValueOnce({ id: "t-1" });
       mockPrisma.sKU.upsert.mockResolvedValueOnce({ id: SKU_ID, name: "SUPA #2" });
+      mockPrisma.skuMonthlyVolume.upsert.mockResolvedValueOnce({ id: "sv-1" });
 
       const adminToken = makeToken({ id: ADMIN_ID, role: "admin" });
       const res = await request(app)
@@ -555,7 +721,17 @@ describe("Phase 1 API endpoints", () => {
               Sales_Actual: 45000,
             },
           ],
-          skuData: [{ SKU: "SUPA #2", Unit_Price: 1200 }],
+          skuData: [
+            {
+              Region: "Central",
+              Territory: "Nairobi",
+              Rep: "Jane",
+              SKU: "SUPA #2",
+              Year: 2026,
+              Month: 1,
+              Volume: 120,
+            },
+          ],
         });
 
       expect(res.status).toBe(201);
@@ -565,7 +741,9 @@ describe("Phase 1 API endpoints", () => {
         repsCreated: 1,
         targetsImported: 1,
         skuVolumesImported: 1,
+        dealerPerformancesImported: 0,
         collectionsImported: 0,
+        weeklySalesImported: 0,
       });
     });
   });

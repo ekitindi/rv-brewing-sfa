@@ -6,6 +6,7 @@ import type { UserRole } from "../types/sfa";
 interface LayoutProps {
   year: number;
   month: number;
+  availableYears: number[];
   onChangePeriod: (year: number, month: number) => void;
   children: ReactNode;
 }
@@ -33,30 +34,31 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   {
-    to: "/rep",
-    label: "Rep Performance",
-    roles: ["rep", "regional_manager", "national_manager", "csuite", "admin"],
-  },
-  {
-    to: "/manager",
-    label: "Manager & Map",
-    roles: ["regional_manager", "national_manager", "csuite", "admin"],
-  },
-  {
     to: "/executive",
-    label: "C-Suite Executive",
+    label: "Global & Executive",
     roles: ["csuite", "national_manager", "admin"],
   },
   {
-    to: "/admin",
-    label: "Admin Setup",
-    roles: ["admin"],
+    to: "/manager",
+    label: "Regional & Team",
+    roles: ["regional_manager", "national_manager", "csuite", "admin"],
+  },
+  {
+    to: "/rep",
+    label: "My Territory & Peers",
+    roles: ["rep"],
+  },
+  {
+    to: "/manage",
+    label: "Team, Regions & Sync",
+    roles: ["national_manager", "admin"],
   },
 ];
 
 export default function Layout({
   year,
   month,
+  availableYears,
   onChangePeriod,
   children,
 }: LayoutProps) {
@@ -68,7 +70,8 @@ export default function Layout({
     : [];
 
   const currentYear = new Date().getUTCFullYear();
-  const yearOptions = [currentYear - 1, currentYear, currentYear + 1];
+  const yearSet = new Set<number>([currentYear - 1, currentYear, year, ...availableYears]);
+  const yearOptions = Array.from(yearSet).sort((a, b) => a - b);
 
   async function handleLogout() {
     await logout();
@@ -114,6 +117,12 @@ export default function Layout({
               <span className="inline-block mt-1 px-2 py-0.5 text-[11px] uppercase tracking-wide rounded bg-slate-800 text-amber-300 border border-slate-700">
                 {user.role.replace("_", " ")}
               </span>
+              {user.region?.name && (
+                <div className="text-[11px] text-slate-400 mt-1">
+                  Region: {user.region.name}
+                  {user.territory?.name ? ` • ${user.territory.name}` : ""}
+                </div>
+              )}
             </div>
             <button
               type="button"

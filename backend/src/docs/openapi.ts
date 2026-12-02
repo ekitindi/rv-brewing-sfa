@@ -140,19 +140,35 @@ export const openApiSpec = {
     "/regions": {
       get: {
         tags: ["Regions"],
-        summary: "List all regions with territories",
+        summary: "List all regions with territories and assigned users",
         responses: { "200": { description: "Array of regions" } },
       },
       post: {
         tags: ["Regions"],
-        summary: "Create a region (admin only)",
+        summary: "Create a region (admin / national_manager)",
         responses: { "201": { description: "Created region" } },
+      },
+    },
+    "/regions/{id}": {
+      patch: {
+        tags: ["Regions"],
+        summary: "Update a region name (admin / national_manager)",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+        responses: { "200": { description: "Updated region" } },
+      },
+    },
+    "/regions/territories/{id}": {
+      patch: {
+        tags: ["Regions"],
+        summary: "Update or reassign a territory (admin / national_manager)",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+        responses: { "200": { description: "Updated territory" } },
       },
     },
     "/regions/{regionId}/territories": {
       post: {
         tags: ["Regions"],
-        summary: "Create a territory within a region (admin only)",
+        summary: "Create a territory within a region (admin / national_manager)",
         parameters: [{ name: "regionId", in: "path", required: true, schema: { type: "string" } }],
         responses: { "201": { description: "Created territory" } },
       },
@@ -367,10 +383,78 @@ export const openApiSpec = {
         responses: { "200": { description: "Outlet coverage rows and summary" } },
       },
     },
+    "/reports/periods": {
+      get: {
+        tags: ["Reports"],
+        summary: "List distinct (year, month) periods available in Targets",
+        responses: { "200": { description: "Available periods and latest period" } },
+      },
+    },
+    "/reports/regional-comparison": {
+      get: {
+        tags: ["Reports"],
+        summary: "Aggregated performance across all regions (visible to all roles)",
+        parameters: [
+          { name: "year", in: "query", schema: { type: "integer" } },
+          { name: "month", in: "query", schema: { type: "integer" } },
+        ],
+        responses: { "200": { description: "Regional comparison rollup" } },
+      },
+    },
+    "/reports/rep-leaderboard": {
+      get: {
+        tags: ["Reports"],
+        summary: "Company-wide sales rep peer leaderboard (visible to all roles)",
+        parameters: [
+          { name: "year", in: "query", schema: { type: "integer" } },
+          { name: "month", in: "query", schema: { type: "integer" } },
+        ],
+        responses: { "200": { description: "Ranked rep leaderboard" } },
+      },
+    },
+    "/reports/rep-detail/{repId}": {
+      get: {
+        tags: ["Reports"],
+        summary: "Detailed rep territory view (RBAC-scoped)",
+        parameters: [
+          { name: "repId", in: "path", required: true, schema: { type: "string" } },
+          { name: "year", in: "query", schema: { type: "integer" } },
+          { name: "month", in: "query", schema: { type: "integer" } },
+        ],
+        responses: { "200": { description: "Rep KPIs, SKUs, distributors, weekly sales" } },
+      },
+    },
+    "/reports/export/{format}": {
+      get: {
+        tags: ["Reports"],
+        summary: "Generate and download Sales_Report XLSX or Sales_Presentation PPTX",
+        parameters: [
+          { name: "format", in: "path", required: true, schema: { type: "string", enum: ["xlsx", "pptx"] } },
+          { name: "year", in: "query", schema: { type: "integer" } },
+          { name: "month", in: "query", schema: { type: "integer" } },
+          { name: "regenerate", in: "query", schema: { type: "boolean" } },
+        ],
+        responses: { "200": { description: "Binary XLSX or PPTX download" } },
+      },
+    },
+    "/import/sync-status": {
+      get: {
+        tags: ["Import"],
+        summary: "Check master_sales_data.xlsx file status and PostgreSQL row counts",
+        responses: { "200": { description: "Sync status and counts" } },
+      },
+    },
+    "/import/sync-master-excel": {
+      post: {
+        tags: ["Import"],
+        summary: "Sync master_sales_data.xlsx from configured local path into PostgreSQL",
+        responses: { "200": { description: "Sync counts" } },
+      },
+    },
     "/import/legacy-data": {
       post: {
         tags: ["Import"],
-        summary: "Import historical master_sales_data.xlsx sheets (admin only)",
+        summary: "Import historical master_sales_data.xlsx sheets (admin / national_manager)",
         responses: { "201": { description: "Import summary counts" } },
       },
     },

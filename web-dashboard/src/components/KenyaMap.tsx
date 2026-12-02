@@ -15,11 +15,11 @@ interface RegionSummary {
 }
 
 function getFillColor(pct: number | null): string {
-  if (pct === null) return "#cbd5e1"; // slate-300
-  if (pct >= 0.85) return "#10b981"; // emerald-500
-  if (pct >= 0.7) return "#f59e0b"; // amber-500
-  if (pct >= 0.5) return "#f97316"; // orange-500
-  return "#ef4444"; // red-500
+  if (pct === null) return "#cbd5e1";
+  if (pct >= 0.85) return "#10b981";
+  if (pct >= 0.7) return "#f59e0b";
+  if (pct >= 0.5) return "#f97316";
+  return "#ef4444";
 }
 
 const REGION_SHAPES: Array<{
@@ -92,7 +92,7 @@ export default function KenyaMap({
             Kenya Regional Achievement Map
           </h2>
           <p className="text-xs text-slate-500">
-            Click a region to drill down into territory and rep performance
+            Hover or click a region to inspect target vs actual (Cases)
           </p>
         </div>
         {selectedRegion && onSelectRegion && (
@@ -114,7 +114,6 @@ export default function KenyaMap({
             role="img"
             aria-label="Kenya regional performance map"
           >
-            {/* Outer Kenya silhouette reference frame */}
             <path
               d="M42,88 L112,72 L162,40 L258,74 L308,118 L316,204 L276,272 L222,292 L132,226 L78,242 L44,205 L36,144 Z"
               fill="#f8fafc"
@@ -174,13 +173,13 @@ export default function KenyaMap({
                     <div className="flex justify-between">
                       <dt>Target:</dt>
                       <dd className="font-medium text-slate-900">
-                        KES {activeSummary.salesTarget.toLocaleString()}
+                        {activeSummary.salesTarget.toLocaleString()} cases
                       </dd>
                     </div>
                     <div className="flex justify-between">
                       <dt>Actual:</dt>
                       <dd className="font-medium text-slate-900">
-                        KES {activeSummary.salesActual.toLocaleString()}
+                        {activeSummary.salesActual.toLocaleString()} cases
                       </dd>
                     </div>
                     <div className="flex justify-between">

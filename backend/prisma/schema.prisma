@@ -62,53 +62,65 @@ enum ErpSyncDirection {
 }
 
 model Region {
-  id          String       @id @default(uuid())
-  name        String       @unique
-  externalId  String?      @unique
-  territories Territory[]
-  targets     Target[]
-  users       User[]
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
+  id                    String                         @id @default(uuid())
+  name                  String                         @unique
+  externalId            String?                        @unique
+  territories           Territory[]
+  targets               Target[]
+  users                 User[]
+  skuMonthlyVolumes     SkuMonthlyVolume[]
+  dealerPerformances    DealerMonthlyPerformance[]
+  distributorCollections DistributorCollectionMonthly[]
+  weeklySales           WeeklySales[]
+  createdAt             DateTime                       @default(now())
+  updatedAt             DateTime                       @updatedAt
 }
 
 model Territory {
-  id         String    @id @default(uuid())
-  name       String
-  externalId String?   @unique
-  region     Region    @relation(fields: [regionId], references: [id])
-  regionId   String
-  outlets    Outlet[]
-  targets    Target[]
-  users      User[]
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
+  id                    String                         @id @default(uuid())
+  name                  String
+  externalId            String?                        @unique
+  region                Region                         @relation(fields: [regionId], references: [id])
+  regionId              String
+  outlets               Outlet[]
+  targets               Target[]
+  users                 User[]
+  skuMonthlyVolumes     SkuMonthlyVolume[]
+  dealerPerformances    DealerMonthlyPerformance[]
+  distributorCollections DistributorCollectionMonthly[]
+  weeklySales           WeeklySales[]
+  createdAt             DateTime                       @default(now())
+  updatedAt             DateTime                       @updatedAt
 
   @@unique([name, regionId])
 }
 
 model User {
-  id            String        @id @default(uuid())
-  name          String
-  phone         String        @unique
-  email         String?       @unique
-  passwordHash  String
-  role          Role
-  externalId    String?       @unique
-  region        Region?       @relation(fields: [regionId], references: [id])
-  regionId      String?
-  territory     Territory?    @relation(fields: [territoryId], references: [id])
-  territoryId   String?
-  active        Boolean       @default(true)
-  outlets       Outlet[]      @relation("AssignedRep")
-  visits        Visit[]
-  deliveries    DeliverySKU[]
-  collections   Collection[]
-  targets       Target[]
-  syncLogs      SyncLog[]
-  refreshTokens RefreshToken[]
-  createdAt     DateTime      @default(now())
-  updatedAt     DateTime      @updatedAt
+  id                    String                         @id @default(uuid())
+  name                  String
+  phone                 String                         @unique
+  email                 String?                        @unique
+  passwordHash          String
+  role                  Role
+  externalId            String?                        @unique
+  region                Region?                        @relation(fields: [regionId], references: [id])
+  regionId              String?
+  territory             Territory?                     @relation(fields: [territoryId], references: [id])
+  territoryId           String?
+  active                Boolean                        @default(true)
+  outlets               Outlet[]                       @relation("AssignedRep")
+  visits                Visit[]
+  deliveries            DeliverySKU[]
+  collections           Collection[]
+  targets               Target[]
+  syncLogs              SyncLog[]
+  refreshTokens         RefreshToken[]
+  skuMonthlyVolumes     SkuMonthlyVolume[]
+  dealerPerformances    DealerMonthlyPerformance[]
+  distributorCollections DistributorCollectionMonthly[]
+  weeklySales           WeeklySales[]
+  createdAt             DateTime                       @default(now())
+  updatedAt             DateTime                       @updatedAt
 }
 
 model RefreshToken {
@@ -144,12 +156,14 @@ model Outlet {
   erpSyncedAt            DateTime?
   dateOnboarded          DateTime       @default(now())
   status                 OutletStatus   @default(active)
-  visits                 Visit[]
-  deliveries             DeliverySKU[]
-  collections            Collection[]
-  distributorCollections Collection[]   @relation("DistributorCollections")
-  createdAt              DateTime       @default(now())
-  updatedAt              DateTime       @updatedAt
+  visits                      Visit[]
+  deliveries                  DeliverySKU[]
+  collections                 Collection[]
+  distributorCollections      Collection[]                   @relation("DistributorCollections")
+  dealerMonthlyPerformances   DealerMonthlyPerformance[]
+  distributorMonthlySummary   DistributorCollectionMonthly[]
+  createdAt                   DateTime                       @default(now())
+  updatedAt                   DateTime                       @updatedAt
 }
 
 model Visit {
@@ -199,9 +213,10 @@ model SKU {
   active      Boolean       @default(true)
   externalId  String?       @unique
   erpSyncedAt DateTime?
-  deliveries  DeliverySKU[]
-  createdAt   DateTime      @default(now())
-  updatedAt   DateTime      @updatedAt
+  deliveries     DeliverySKU[]
+  monthlyVolumes SkuMonthlyVolume[]
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
 }
 
 model DeliverySKU {
@@ -299,4 +314,88 @@ model ErpSyncJob {
 
   @@index([status, createdAt])
   @@index([entityType, entityId])
+}
+
+model SkuMonthlyVolume {
+  id          String     @id @default(uuid())
+  sku         SKU        @relation(fields: [skuId], references: [id])
+  skuId       String
+  rep         User?      @relation(fields: [repId], references: [id])
+  repId       String?
+  region      Region?    @relation(fields: [regionId], references: [id])
+  regionId    String?
+  territory   Territory? @relation(fields: [territoryId], references: [id])
+  territoryId String?
+  year        Int
+  month       Int
+  volume      Decimal    @db.Decimal(12, 2)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@unique([repId, skuId, year, month])
+  @@index([regionId, year, month])
+  @@index([year, month])
+}
+
+model DealerMonthlyPerformance {
+  id            String     @id @default(uuid())
+  distributor   Outlet     @relation(fields: [distributorId], references: [id])
+  distributorId String
+  rep           User?      @relation(fields: [repId], references: [id])
+  repId         String?
+  region        Region?    @relation(fields: [regionId], references: [id])
+  regionId      String?
+  territory     Territory? @relation(fields: [territoryId], references: [id])
+  territoryId   String?
+  year          Int
+  month         Int
+  target        Decimal    @db.Decimal(12, 2)
+  actual        Decimal    @db.Decimal(12, 2)
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  @@unique([distributorId, year, month])
+  @@index([repId, year, month])
+  @@index([regionId, year, month])
+}
+
+model DistributorCollectionMonthly {
+  id                  String     @id @default(uuid())
+  distributor         Outlet     @relation(fields: [distributorId], references: [id])
+  distributorId       String
+  rep                 User?      @relation(fields: [repId], references: [id])
+  repId               String?
+  region              Region?    @relation(fields: [regionId], references: [id])
+  regionId            String?
+  territory           Territory? @relation(fields: [territoryId], references: [id])
+  territoryId         String?
+  year                Int
+  month               Int
+  salesBilled         Decimal    @db.Decimal(12, 2)
+  collectionsReceived Decimal    @db.Decimal(12, 2)
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
+
+  @@unique([distributorId, year, month])
+  @@index([repId, year, month])
+  @@index([regionId, year, month])
+}
+
+model WeeklySales {
+  id          String     @id @default(uuid())
+  rep         User       @relation(fields: [repId], references: [id])
+  repId       String
+  region      Region?    @relation(fields: [regionId], references: [id])
+  regionId    String?
+  territory   Territory? @relation(fields: [territoryId], references: [id])
+  territoryId String?
+  year        Int
+  month       Int
+  week        Int
+  sales       Decimal    @db.Decimal(12, 2)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@unique([repId, year, month, week])
+  @@index([regionId, year, month])
 }

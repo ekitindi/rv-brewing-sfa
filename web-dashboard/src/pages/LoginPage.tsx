@@ -5,9 +5,11 @@ import type { UserRole } from "../types/sfa";
 
 export function defaultRouteForRole(role: UserRole): string {
   if (role === "rep") return "/rep";
-  if (role === "regional_manager" || role === "national_manager") return "/manager";
-  if (role === "csuite") return "/executive";
-  return "/executive";
+  if (role === "regional_manager") return "/manager";
+  if (role === "national_manager" || role === "csuite" || role === "admin") {
+    return "/executive";
+  }
+  return "/rep";
 }
 
 export default function LoginPage() {
@@ -103,15 +105,17 @@ export default function LoginPage() {
 
         <div className="bg-white/80 border border-slate-200 rounded-lg p-3 text-xs text-slate-600">
           <div className="font-semibold text-slate-800 mb-1">
-            Dev Demo Accounts (password: <code>changeme123</code>)
+            Role Test Logins (password: <code>changeme123</code>)
           </div>
-          <div className="grid grid-cols-2 gap-1">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
             <span>Admin: <code>0700000000</code></span>
             <span>C-Suite: <code>0700000001</code></span>
             <span>National Mgr: <code>0700000002</code></span>
-            <span>Central Mgr: <code>0700000003</code></span>
-            <span>Rep (Nairobi): <code>0700000010</code></span>
-            <span>Rep (Kisii): <code>0700000011</code></span>
+            <span>Central RM: <code>0700000003</code></span>
+            <span>Western RM: <code>0700000004</code></span>
+            <span>Eastern RM: <code>0700000005</code></span>
+            <span>Rep (Florence): <code>0700000010</code></span>
+            <span>Rep (Daniel): <code>0700000011</code></span>
           </div>
         </div>
       </div>

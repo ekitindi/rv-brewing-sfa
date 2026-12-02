@@ -4,7 +4,7 @@ import { Prisma, Role } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
 import { AuthedRequest, requireAuth, requireRole } from "../middleware/auth";
-import { asyncHandler } from "../middleware/errorHandler";
+import { asyncHandler, HttpError } from "../middleware/errorHandler";
 
 export const usersRouter = Router();
 usersRouter.use(requireAuth);
@@ -18,10 +18,14 @@ const SAFE_USER_SELECT = {
   externalId: true,
   regionId: true,
   territoryId: true,
+  region: { select: { id: true, name: true } },
+  territory: { select: { id: true, name: true } },
   active: true,
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.UserSelect;
+
+const NATIONAL_MANAGER_ALLOWED_TARGET_ROLES = new Set<Role>(["rep", "regional_manager"]);
 
 const listUsersQuerySchema = z.object({
   role: z.nativeEnum(Role).optional(),
@@ -54,6 +58,15 @@ const updateUserSchema = z.object({
   active: z.boolean().optional(),
 });
 
+function assertNationalManagerTargetAllowed(actorRole: string, targetRole: Role) {
+  if (actorRole === "national_manager" && !NATIONAL_MANAGER_ALLOWED_TARGET_ROLES.has(targetRole)) {
+    throw new HttpError(
+      403,
+      "National managers can only create or manage sales reps and regional managers"
+    );
+  }
+}
+
 usersRouter.get(
   "/",
   requireRole("admin", "national_manager", "csuite", "regional_manager"),
@@ -79,9 +92,11 @@ usersRouter.get(
 
 usersRouter.post(
   "/",
-  requireRole("admin"),
-  asyncHandler(async (req, res) => {
+  requireRole("admin", "national_manager"),
+  asyncHandler(async (req: AuthedRequest, res) => {
     const data = createUserSchema.parse(req.body);
+    assertNationalManagerTargetAllowed(req.user!.role, data.role);
+
     const passwordHash = await bcrypt.hash(data.password, 10);
 
     const user = await prisma.user.create({
@@ -104,9 +119,24 @@ usersRouter.post(
 
 usersRouter.patch(
   "/:id",
-  requireRole("admin"),
-  asyncHandler(async (req, res) => {
+  requireRole("admin", "national_manager"),
+  asyncHandler(async (req: AuthedRequest, res) => {
     const data = updateUserSchema.parse(req.body);
+
+    if (req.user!.role === "national_manager") {
+      const existing = await prisma.user.findUnique({
+        where: { id: req.params.id },
+        select: { id: true, role: true },
+      });
+      if (!existing) {
+        throw new HttpError(404, "User not found");
+      }
+      assertNationalManagerTargetAllowed(req.user!.role, existing.role);
+      if (data.role !== undefined) {
+        assertNationalManagerTargetAllowed(req.user!.role, data.role);
+      }
+    }
+
     const updateData: Prisma.UserUncheckedUpdateInput = {
       ...(data.name !== undefined ? { name: data.name } : {}),
       ...(data.phone !== undefined ? { phone: data.phone } : {}),
@@ -133,8 +163,19 @@ usersRouter.patch(
 
 usersRouter.delete(
   "/:id",
-  requireRole("admin"),
-  asyncHandler(async (req, res) => {
+  requireRole("admin", "national_manager"),
+  asyncHandler(async (req: AuthedRequest, res) => {
+    if (req.user!.role === "national_manager") {
+      const existing = await prisma.user.findUnique({
+        where: { id: req.params.id },
+        select: { id: true, role: true },
+      });
+      if (!existing) {
+        throw new HttpError(404, "User not found");
+      }
+      assertNationalManagerTargetAllowed(req.user!.role, existing.role);
+    }
+
     const user = await prisma.user.update({
       where: { id: req.params.id },
       data: { active: false },

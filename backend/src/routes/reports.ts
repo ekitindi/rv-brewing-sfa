@@ -1,14 +1,37 @@
+import { execFile } from "child_process";
+import fs from "fs";
+import path from "path";
+import { promisify } from "util";
 import { Router } from "express";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
+import { env } from "../config/env";
 import { prisma } from "../lib/prisma";
 import {
   classifyCollectionRate,
   classifyDistributorActivity,
   getQuarterInfo,
 } from "../lib/reportMath";
-import { requireAuth, AuthedRequest } from "../middleware/auth";
-import { asyncHandler } from "../middleware/errorHandler";
+import { requireAuth, requireRole, AuthedRequest } from "../middleware/auth";
+import { asyncHandler, HttpError } from "../middleware/errorHandler";
+
+const execFileAsync = promisify(execFile);
+
+const MONTH_NAMES = [
+  "",
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
 
 export const reportsRouter = Router();
 reportsRouter.use(requireAuth);
@@ -24,6 +47,15 @@ const churnQuerySchema = z.object({
   activeThreshold: z.coerce.number().int().min(1).max(3).default(2),
 });
 
+const exportQuerySchema = z.object({
+  year: z.coerce.number().int().min(2000).max(2100).optional(),
+  month: z.coerce.number().int().min(1).max(12).optional(),
+  regenerate: z
+    .enum(["true", "false"])
+    .transform((v) => v === "true")
+    .optional(),
+});
+
 function buildTargetScopeWhere(
   user: NonNullable<AuthedRequest["user"]>
 ): Prisma.TargetWhereInput {
@@ -32,6 +64,25 @@ function buildTargetScopeWhere(
   if (role === "regional_manager") return { regionId: regionId ?? "__none__" };
   if (role === "national_manager" || role === "csuite" || role === "admin") return {};
   return { repId: id };
+}
+
+function buildOutletScopeWhere(
+  user: NonNullable<AuthedRequest["user"]>
+): Prisma.OutletWhereInput {
+  const { role, id, regionId } = user;
+  if (role === "rep") return { assignedRepId: id };
+  if (role === "regional_manager") return { territory: { regionId: regionId ?? "__none__" } };
+  if (role === "national_manager" || role === "csuite" || role === "admin") return {};
+  return { assignedRepId: id };
+}
+
+function getMonthBounds(year?: number, month?: number) {
+  const now = new Date();
+  const y = year ?? now.getUTCFullYear();
+  const m = month ?? now.getUTCMonth() + 1;
+  const start = new Date(Date.UTC(y, m - 1, 1, 0, 0, 0, 0));
+  const end = new Date(Date.UTC(y, m, 0, 23, 59, 59, 999));
+  return { year: y, month: m, start, end };
 }
 
 function aggregateTargets(
@@ -64,8 +115,34 @@ function aggregateTargets(
   };
 }
 
-// MTD/QTD achievement per rep — reproduces the core metric from the legacy
-// monthly_report_proper.py, computed live from Postgres instead of a monthly file.
+function resolveReportRunnerPath(): string {
+  const candidates = [
+    path.resolve(process.cwd(), "../scripts/run_monthly_report.py"),
+    path.resolve(process.cwd(), "scripts/run_monthly_report.py"),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return candidates[0];
+}
+
+// Available reporting periods discovered from Target records.
+reportsRouter.get(
+  "/periods",
+  asyncHandler(async (_req, res) => {
+    const distinct = await prisma.target.findMany({
+      distinct: ["year", "month"],
+      select: { year: true, month: true },
+      orderBy: [{ year: "desc" }, { month: "desc" }],
+    });
+    return res.json({
+      periods: distinct,
+      latest: distinct[0] ?? null,
+    });
+  })
+);
+
+// MTD/QTD achievement per rep — role-scoped.
 reportsRouter.get(
   "/achievement",
   asyncHandler(async (req: AuthedRequest, res) => {
@@ -79,6 +156,7 @@ reportsRouter.get(
     const targets = await prisma.target.findMany({
       where: { year: y, month: m, ...scopeWhere },
       include: { rep: true, region: true, territory: true },
+      orderBy: [{ salesActual: "desc" }],
     });
 
     const rows = targets.map((t) => {
@@ -88,6 +166,7 @@ reportsRouter.get(
       const collectionActual = t.collectionActual ? Number(t.collectionActual) : 0;
 
       return {
+        repId: t.repId,
         repName: t.rep?.name,
         region: t.region?.name,
         territory: t.territory?.name,
@@ -156,7 +235,368 @@ reportsRouter.get(
   })
 );
 
-// Rolling 3-month distributor/outlet activity & churn rollup (docs/DATA_DICTIONARY.md).
+// Aggregated regional comparison visible to all roles (no cross-region rep PII).
+reportsRouter.get(
+  "/regional-comparison",
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const query = periodQuerySchema.parse(req.query);
+    const now = new Date();
+    const year = query.year ?? now.getFullYear();
+    const month = query.month ?? now.getMonth() + 1;
+    const quarterInfo = getQuarterInfo(year, month);
+
+    const priorMonth = month === 1 ? 12 : month - 1;
+    const priorYear = month === 1 ? year - 1 : year;
+
+    const [regions, currTargets, qtdTargets, priorTargets, currCollections] = await Promise.all([
+      prisma.region.findMany({ orderBy: { name: "asc" } }),
+      prisma.target.findMany({ where: { year, month } }),
+      prisma.target.findMany({
+        where: {
+          year,
+          month: { gte: quarterInfo.startMonth, lte: month },
+        },
+      }),
+      prisma.target.findMany({ where: { year: priorYear, month: priorMonth } }),
+      prisma.distributorCollectionMonthly.findMany({ where: { year, month } }),
+    ]);
+
+    const regionRows = regions.map((reg) => {
+      const cur = currTargets.filter((t) => t.regionId === reg.id);
+      const qtd = qtdTargets.filter((t) => t.regionId === reg.id);
+      const prior = priorTargets.filter((t) => t.regionId === reg.id);
+      const cols = currCollections.filter((c) => c.regionId === reg.id);
+
+      const salesTarget = cur.reduce((s, t) => s + Number(t.salesTarget), 0);
+      const salesActual = cur.reduce((s, t) => s + Number(t.salesActual), 0);
+      const priorActual = prior.reduce((s, t) => s + Number(t.salesActual), 0);
+      const qtdTarget = qtd.reduce((s, t) => s + Number(t.salesTarget), 0);
+      const qtdActual = qtd.reduce((s, t) => s + Number(t.salesActual), 0);
+
+      const salesBilledKes =
+        cols.length > 0
+          ? cols.reduce((s, c) => s + Number(c.salesBilled), 0)
+          : cur.reduce((s, t) => s + (t.collectionTarget ? Number(t.collectionTarget) : 0), 0);
+      const collectionsKes =
+        cols.length > 0
+          ? cols.reduce((s, c) => s + Number(c.collectionsReceived), 0)
+          : cur.reduce((s, t) => s + (t.collectionActual ? Number(t.collectionActual) : 0), 0);
+
+      const collectionRate = salesBilledKes > 0 ? collectionsKes / salesBilledKes : null;
+      const repIds = new Set(cur.map((t) => t.repId).filter((id): id is string => Boolean(id)));
+
+      return {
+        regionId: reg.id,
+        regionName: reg.name,
+        repCount: repIds.size,
+        salesTarget,
+        salesActual,
+        achievementPct: salesTarget > 0 ? salesActual / salesTarget : null,
+        priorActual,
+        momPct: priorActual > 0 ? (salesActual - priorActual) / priorActual : null,
+        qtdTarget,
+        qtdActual,
+        qtdAchievementPct: qtdTarget > 0 ? qtdActual / qtdTarget : null,
+        salesBilledKes,
+        collectionsKes,
+        collectionRate,
+        actionTier: classifyCollectionRate(collectionRate),
+        isUserRegion: req.user!.regionId === reg.id,
+      };
+    });
+
+    return res.json({
+      year,
+      month,
+      quarter: `Q${quarterInfo.quarter}`,
+      regions: regionRows,
+    });
+  })
+);
+
+// Company-wide rep peer comparison leaderboard (available to reps and managers).
+reportsRouter.get(
+  "/rep-leaderboard",
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const query = periodQuerySchema.parse(req.query);
+    const now = new Date();
+    const year = query.year ?? now.getFullYear();
+    const month = query.month ?? now.getMonth() + 1;
+    const quarterInfo = getQuarterInfo(year, month);
+
+    const [currTargets, qtdTargets] = await Promise.all([
+      prisma.target.findMany({
+        where: { year, month, repId: { not: null } },
+        include: {
+          rep: { select: { id: true, name: true } },
+          region: { select: { id: true, name: true } },
+          territory: { select: { id: true, name: true } },
+        },
+      }),
+      prisma.target.findMany({
+        where: {
+          year,
+          month: { gte: quarterInfo.startMonth, lte: month },
+          repId: { not: null },
+        },
+      }),
+    ]);
+
+    const qtdByRep = new Map<string, { target: number; actual: number }>();
+    for (const t of qtdTargets) {
+      if (!t.repId) continue;
+      const prev = qtdByRep.get(t.repId) ?? { target: 0, actual: 0 };
+      prev.target += Number(t.salesTarget);
+      prev.actual += Number(t.salesActual);
+      qtdByRep.set(t.repId, prev);
+    }
+
+    const unsorted = currTargets
+      .filter((t) => Boolean(t.repId))
+      .map((t) => {
+        const salesTarget = Number(t.salesTarget);
+        const salesActual = Number(t.salesActual);
+        const achievementPct = salesTarget > 0 ? salesActual / salesTarget : null;
+        const qtd = qtdByRep.get(t.repId!) ?? { target: salesTarget, actual: salesActual };
+        const colTarget = t.collectionTarget ? Number(t.collectionTarget) : 0;
+        const colActual = t.collectionActual ? Number(t.collectionActual) : 0;
+
+        return {
+          repId: t.repId!,
+          repName: t.rep?.name ?? "Unknown",
+          region: t.region?.name ?? "Unassigned",
+          territory: t.territory?.name ?? "Unassigned",
+          salesTarget,
+          salesActual,
+          achievementPct,
+          qtdTarget: qtd.target,
+          qtdActual: qtd.actual,
+          qtdAchievementPct: qtd.target > 0 ? qtd.actual / qtd.target : null,
+          collectionRate: colTarget > 0 ? colActual / colTarget : null,
+          isCurrentUser: t.repId === req.user!.id,
+        };
+      })
+      .sort((a, b) => {
+        const achDiff = (b.achievementPct ?? -1) - (a.achievementPct ?? -1);
+        if (Math.abs(achDiff) > 1e-6) return achDiff;
+        return b.salesActual - a.salesActual;
+      });
+
+    const rows = unsorted.map((r, index) => ({
+      rank: index + 1,
+      ...r,
+    }));
+
+    const withTarget = rows.filter((r) => r.achievementPct !== null);
+    const avgAchievementPct =
+      withTarget.length > 0
+        ? withTarget.reduce((s, r) => s + (r.achievementPct ?? 0), 0) / withTarget.length
+        : null;
+    const topAchievementPct =
+      withTarget.length > 0 ? withTarget[0].achievementPct : null;
+    const currentUserRank = rows.find((r) => r.isCurrentUser)?.rank ?? null;
+
+    return res.json({
+      year,
+      month,
+      quarter: `Q${quarterInfo.quarter}`,
+      summary: {
+        totalReps: rows.length,
+        avgAchievementPct,
+        topAchievementPct,
+        currentUserRank,
+      },
+      rows,
+    });
+  })
+);
+
+// Detailed performance view for a single sales rep (RBAC-enforced).
+reportsRouter.get(
+  "/rep-detail/:repId",
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const query = periodQuerySchema.parse(req.query);
+    const now = new Date();
+    const year = query.year ?? now.getFullYear();
+    const month = query.month ?? now.getMonth() + 1;
+    const quarterInfo = getQuarterInfo(year, month);
+    const { repId } = req.params;
+
+    const rep = await prisma.user.findUnique({
+      where: { id: repId },
+      select: {
+        id: true,
+        name: true,
+        phone: true,
+        role: true,
+        regionId: true,
+        territoryId: true,
+        region: { select: { id: true, name: true } },
+        territory: { select: { id: true, name: true } },
+      },
+    });
+
+    if (!rep) {
+      throw new HttpError(404, "Sales rep not found");
+    }
+
+    const actor = req.user!;
+    const allowed =
+      actor.role === "csuite" ||
+      actor.role === "national_manager" ||
+      actor.role === "admin" ||
+      (actor.role === "regional_manager" &&
+        actor.regionId !== undefined &&
+        rep.regionId === actor.regionId) ||
+      (actor.role === "rep" && actor.id === rep.id);
+
+    if (!allowed) {
+      throw new HttpError(403, "Insufficient permissions to view this sales rep");
+    }
+
+    const [
+      ytdTargets,
+      baselineTargets,
+      skuVolumes,
+      dealerPerfs,
+      collections,
+      weeklySales,
+      recentVisits,
+    ] = await Promise.all([
+      prisma.target.findMany({
+        where: { repId: rep.id, year, month: { lte: month } },
+      }),
+      prisma.target.findMany({
+        where: {
+          repId: rep.id,
+          year: quarterInfo.baselineYear,
+          month: quarterInfo.baselineMonth,
+        },
+      }),
+      prisma.skuMonthlyVolume.findMany({
+        where: { repId: rep.id, year, month },
+        include: { sku: true },
+        orderBy: { volume: "desc" },
+      }),
+      prisma.dealerMonthlyPerformance.findMany({
+        where: { repId: rep.id, year, month },
+        include: { distributor: true },
+        orderBy: { actual: "desc" },
+      }),
+      prisma.distributorCollectionMonthly.findMany({
+        where: { repId: rep.id, year, month },
+        include: { distributor: true },
+        orderBy: { salesBilled: "desc" },
+      }),
+      prisma.weeklySales.findMany({
+        where: { repId: rep.id, year, month },
+        orderBy: { week: "asc" },
+      }),
+      prisma.visit.findMany({
+        where: { repId: rep.id },
+        orderBy: { visitDatetime: "desc" },
+        take: 15,
+        include: { outlet: { select: { id: true, name: true } }, deliveries: true },
+      }),
+    ]);
+
+    const mtdTargets = ytdTargets.filter((t) => t.month === month);
+    const qtdTargets = ytdTargets.filter(
+      (t) => t.month >= quarterInfo.startMonth && t.month <= month
+    );
+
+    const mtd = aggregateTargets(mtdTargets);
+    const qtd = aggregateTargets(qtdTargets);
+    const ytd = aggregateTargets(ytdTargets);
+    const baseline = aggregateTargets(baselineTargets);
+
+    const collectionByDistributor = new Map(
+      collections.map((c) => [
+        c.distributorId,
+        {
+          salesBilled: Number(c.salesBilled),
+          collectionsReceived: Number(c.collectionsReceived),
+        },
+      ])
+    );
+
+    const seenDistIds = new Set<string>();
+    const distributors = dealerPerfs.map((d) => {
+      seenDistIds.add(d.distributorId);
+      const target = Number(d.target);
+      const actual = Number(d.actual);
+      const col = collectionByDistributor.get(d.distributorId);
+      const salesBilledKes = col?.salesBilled ?? 0;
+      const collectionsKes = col?.collectionsReceived ?? 0;
+
+      return {
+        distributorId: d.distributorId,
+        distributorName: d.distributor.name,
+        targetCases: target,
+        actualCases: actual,
+        achievementPct: target > 0 ? actual / target : null,
+        salesBilledKes,
+        collectionsKes,
+        collectionRate: salesBilledKes > 0 ? collectionsKes / salesBilledKes : null,
+      };
+    });
+
+    for (const c of collections) {
+      if (seenDistIds.has(c.distributorId)) continue;
+      const salesBilledKes = Number(c.salesBilled);
+      const collectionsKes = Number(c.collectionsReceived);
+      distributors.push({
+        distributorId: c.distributorId,
+        distributorName: c.distributor.name,
+        targetCases: 0,
+        actualCases: 0,
+        achievementPct: null,
+        salesBilledKes,
+        collectionsKes,
+        collectionRate: salesBilledKes > 0 ? collectionsKes / salesBilledKes : null,
+      });
+    }
+
+    return res.json({
+      year,
+      month,
+      quarter: `Q${quarterInfo.quarter}`,
+      rep: {
+        id: rep.id,
+        name: rep.name,
+        phone: rep.phone,
+        region: rep.region?.name ?? null,
+        territory: rep.territory?.name ?? null,
+      },
+      summary: {
+        baselinePeriod: {
+          year: quarterInfo.baselineYear,
+          month: quarterInfo.baselineMonth,
+          salesActual: baseline.salesActual,
+        },
+        mtd,
+        qtd,
+        ytd,
+        collectionActionTier: classifyCollectionRate(mtd.collectionRate),
+      },
+      skus: skuVolumes.map((s) => ({
+        skuId: s.skuId,
+        skuName: s.sku.name,
+        skuCode: s.sku.code,
+        uom: s.sku.uom,
+        volume: Number(s.volume),
+      })),
+      distributors,
+      weeklySales: weeklySales.map((w) => ({
+        week: w.week,
+        sales: Number(w.sales),
+      })),
+      recentVisits,
+    });
+  })
+);
+
+// Rolling 3-month distributor/outlet activity & churn rollup.
 reportsRouter.get(
   "/churn",
   asyncHandler(async (req: AuthedRequest, res) => {
@@ -168,16 +608,17 @@ reportsRouter.get(
     const windowEnd = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
     const windowStart = new Date(Date.UTC(year, month - 3, 1, 0, 0, 0, 0));
 
-    const { role, id, regionId } = req.user!;
-    const outletScope: Prisma.OutletWhereInput =
-      role === "rep"
-        ? { assignedRepId: id }
-        : role === "regional_manager"
-        ? { territory: { regionId: regionId ?? "__none__" } }
-        : role === "national_manager" || role === "csuite" || role === "admin"
-        ? {}
-        : { assignedRepId: id };
+    // Build list of (year, month) pairs in the 3-month rolling window.
+    const windowMonths: Array<{ year: number; month: number }> = [];
+    for (let offset = -2; offset <= 0; offset++) {
+      const total = year * 12 + (month - 1) + offset;
+      windowMonths.push({
+        year: Math.floor(total / 12),
+        month: (total % 12) + 1,
+      });
+    }
 
+    const outletScope = buildOutletScopeWhere(req.user!);
     const outlets = await prisma.outlet.findMany({
       where: {
         ...outletScope,
@@ -185,17 +626,17 @@ reportsRouter.get(
       },
       include: {
         territory: { include: { region: true } },
+        dealerMonthlyPerformances: {
+          where: { OR: windowMonths },
+          select: { year: true, month: true, target: true, actual: true },
+        },
         deliveries: {
-          where: {
-            deliveryDatetime: { gte: windowStart, lte: windowEnd },
-          },
-          select: { deliveryDatetime: true, lineTotal: true },
+          where: { deliveryDatetime: { gte: windowStart, lte: windowEnd } },
+          select: { deliveryDatetime: true },
         },
         collections: {
-          where: {
-            collectionDatetime: { gte: windowStart, lte: windowEnd },
-          },
-          select: { collectionDatetime: true, amount: true },
+          where: { collectionDatetime: { gte: windowStart, lte: windowEnd } },
+          select: { collectionDatetime: true },
         },
       },
       orderBy: { name: "asc" },
@@ -203,6 +644,11 @@ reportsRouter.get(
 
     const rows = outlets.map((o) => {
       const activeMonths = new Set<string>();
+      for (const dp of o.dealerMonthlyPerformances) {
+        if (Number(dp.actual) > 0) {
+          activeMonths.add(`${dp.year}-${dp.month}`);
+        }
+      }
       for (const d of o.deliveries) {
         const dt = d.deliveryDatetime;
         activeMonths.add(`${dt.getUTCFullYear()}-${dt.getUTCMonth() + 1}`);
@@ -225,7 +671,9 @@ reportsRouter.get(
         region: o.territory.region.name,
         territory: o.territory.name,
         activeMonthsCount,
-        deliveryCount: o.deliveries.length,
+        deliveryCount:
+          o.deliveries.length +
+          o.dealerMonthlyPerformances.filter((dp) => Number(dp.actual) > 0).length,
         collectionCount: o.collections.length,
         activityStatus,
       };
@@ -242,35 +690,7 @@ reportsRouter.get(
   })
 );
 
-// Calls out to the Python reporting microservice (see docs/PROJECT_PLAN.md Phase 1
-// item 5 / Phase 2 item 7) to generate the familiar Excel/PPTX exports on demand.
-reportsRouter.get("/export/:format", (req: AuthedRequest, res) => {
-  const { format } = req.params; // "xlsx" | "pptx"
-  return res.status(501).json({
-    error: `Export to ${format} not yet implemented — wire this to the Python reporting service`,
-  });
-});
-
-function getMonthBounds(year?: number, month?: number) {
-  const now = new Date();
-  const y = year ?? now.getUTCFullYear();
-  const m = month ?? now.getUTCMonth() + 1;
-  const start = new Date(Date.UTC(y, m - 1, 1, 0, 0, 0, 0));
-  const end = new Date(Date.UTC(y, m, 0, 23, 59, 59, 999));
-  return { year: y, month: m, start, end };
-}
-
-function buildOutletScopeWhere(
-  user: NonNullable<AuthedRequest["user"]>
-): Prisma.OutletWhereInput {
-  const { role, id, regionId } = user;
-  if (role === "rep") return { assignedRepId: id };
-  if (role === "regional_manager") return { territory: { regionId: regionId ?? "__none__" } };
-  if (role === "national_manager" || role === "csuite" || role === "admin") return {};
-  return { assignedRepId: id };
-}
-
-// SKU-level sell-through aggregated from DeliverySKU within the selected month.
+// SKU-level sell-through aggregated from SkuMonthlyVolume + DeliverySKU.
 reportsRouter.get(
   "/sku-sellthrough",
   asyncHandler(async (req: AuthedRequest, res) => {
@@ -278,20 +698,17 @@ reportsRouter.get(
     const { year, month, start, end } = getMonthBounds(query.year, query.month);
     const { role, id, regionId } = req.user!;
 
-    const scopeWhere: Prisma.DeliverySKUWhereInput =
+    const monthlyScope: Prisma.SkuMonthlyVolumeWhereInput =
       role === "rep"
         ? { repId: id }
         : role === "regional_manager"
-        ? { outlet: { territory: { regionId: regionId ?? "__none__" } } }
+        ? { regionId: regionId ?? "__none__" }
         : role === "national_manager" || role === "csuite" || role === "admin"
         ? {}
         : { repId: id };
 
-    const deliveries = await prisma.deliverySKU.findMany({
-      where: {
-        ...scopeWhere,
-        deliveryDatetime: { gte: start, lte: end },
-      },
+    const monthlyVolumes = await prisma.skuMonthlyVolume.findMany({
+      where: { ...monthlyScope, year, month },
       include: { sku: true },
     });
 
@@ -308,28 +725,70 @@ reportsRouter.get(
       }
     >();
 
-    for (const d of deliveries) {
-      const existing = grouped.get(d.skuId);
-      const boxes = Number(d.boxesDelivered);
-      const val = Number(d.lineTotal);
+    for (const mv of monthlyVolumes) {
+      const vol = Number(mv.volume);
+      const val = Number((vol * Number(mv.sku.unitPrice)).toFixed(2));
+      const existing = grouped.get(mv.skuId);
       if (existing) {
-        existing.totalBoxes += boxes;
+        existing.totalBoxes += vol;
         existing.totalValue += val;
-        existing.deliveryCount += 1;
+        if (vol > 0) existing.deliveryCount += 1;
       } else {
-        grouped.set(d.skuId, {
-          skuId: d.skuId,
-          skuName: d.sku.name,
-          skuCode: d.sku.code,
-          uom: d.sku.uom,
-          totalBoxes: boxes,
+        grouped.set(mv.skuId, {
+          skuId: mv.skuId,
+          skuName: mv.sku.name,
+          skuCode: mv.sku.code,
+          uom: mv.sku.uom,
+          totalBoxes: vol,
           totalValue: val,
-          deliveryCount: 1,
+          deliveryCount: vol > 0 ? 1 : 0,
         });
       }
     }
 
-    const rows = Array.from(grouped.values()).sort((a, b) => b.totalValue - a.totalValue);
+    if (monthlyVolumes.length === 0) {
+      const scopeWhere: Prisma.DeliverySKUWhereInput =
+        role === "rep"
+          ? { repId: id }
+          : role === "regional_manager"
+          ? { outlet: { territory: { regionId: regionId ?? "__none__" } } }
+          : role === "national_manager" || role === "csuite" || role === "admin"
+          ? {}
+          : { repId: id };
+
+      const deliveries = await prisma.deliverySKU.findMany({
+        where: {
+          ...scopeWhere,
+          deliveryDatetime: { gte: start, lte: end },
+        },
+        include: { sku: true },
+      });
+
+      for (const d of deliveries) {
+        const existing = grouped.get(d.skuId);
+        const boxes = Number(d.boxesDelivered);
+        const val = Number(d.lineTotal);
+        if (existing) {
+          existing.totalBoxes += boxes;
+          existing.totalValue += val;
+          existing.deliveryCount += 1;
+        } else {
+          grouped.set(d.skuId, {
+            skuId: d.skuId,
+            skuName: d.sku.name,
+            skuCode: d.sku.code,
+            uom: d.sku.uom,
+            totalBoxes: boxes,
+            totalValue: val,
+            deliveryCount: 1,
+          });
+        }
+      }
+    }
+
+    const rows = Array.from(grouped.values()).sort(
+      (a, b) => b.totalBoxes - a.totalBoxes || b.totalValue - a.totalValue
+    );
     return res.json({ year, month, rows });
   })
 );
@@ -534,5 +993,92 @@ reportsRouter.get(
       },
       rows,
     });
+  })
+);
+
+// Generates or serves Sales_Report_<Month>_<Year>.xlsx or Sales_Presentation_<Month>_<Year>.pptx
+// by running the configured Python reporting script.
+reportsRouter.get(
+  "/export/:format",
+  requireRole("csuite", "national_manager", "regional_manager", "admin"),
+  asyncHandler(async (req, res) => {
+    const format = req.params.format.toLowerCase();
+    if (format !== "xlsx" && format !== "pptx") {
+      throw new HttpError(400, "Export format must be xlsx or pptx");
+    }
+
+    const query = exportQuerySchema.parse(req.query);
+    const now = new Date();
+    const year = query.year ?? now.getUTCFullYear();
+    const month = query.month ?? now.getUTCMonth() + 1;
+
+    const { reportScriptPath, masterExcelPath, reportOutputDir, pythonBin } = env.reports;
+    if (!reportScriptPath || !masterExcelPath || !reportOutputDir) {
+      throw new HttpError(
+        503,
+        "Report export is not configured (set REPORT_SCRIPT_PATH, MASTER_EXCEL_PATH, and REPORT_OUTPUT_DIR)"
+      );
+    }
+
+    if (!fs.existsSync(reportScriptPath) || !fs.existsSync(masterExcelPath)) {
+      throw new HttpError(
+        503,
+        "Configured report script or master_sales_data.xlsx was not found on disk"
+      );
+    }
+
+    const monthName = MONTH_NAMES[month];
+    const filename =
+      format === "xlsx"
+        ? `Sales_Report_${monthName}_${year}.xlsx`
+        : `Sales_Presentation_${monthName}_${year}.pptx`;
+    const targetPath = path.join(reportOutputDir, filename);
+
+    let needsGeneration = Boolean(query.regenerate) || !fs.existsSync(targetPath);
+    if (!needsGeneration && fs.existsSync(targetPath)) {
+      const targetMtime = fs.statSync(targetPath).mtimeMs;
+      const excelMtime = fs.statSync(masterExcelPath).mtimeMs;
+      const scriptMtime = fs.statSync(reportScriptPath).mtimeMs;
+      if (excelMtime > targetMtime || scriptMtime > targetMtime) {
+        needsGeneration = true;
+      }
+    }
+
+    if (needsGeneration) {
+      const runnerPath = resolveReportRunnerPath();
+      if (!fs.existsSync(runnerPath)) {
+        throw new HttpError(500, `Report runner script missing: ${runnerPath}`);
+      }
+      await execFileAsync(
+        pythonBin,
+        [
+          runnerPath,
+          "--script",
+          reportScriptPath,
+          "--data",
+          masterExcelPath,
+          "--output-dir",
+          reportOutputDir,
+          "--year",
+          String(year),
+          "--month",
+          String(month),
+        ],
+        { maxBuffer: 20 * 1024 * 1024, timeout: 180_000 }
+      );
+    }
+
+    if (!fs.existsSync(targetPath)) {
+      throw new HttpError(500, `Expected report file was not generated: ${filename}`);
+    }
+
+    const mimeType =
+      format === "xlsx"
+        ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        : "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+
+    res.setHeader("Content-Type", mimeType);
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    return res.sendFile(targetPath);
   })
 );

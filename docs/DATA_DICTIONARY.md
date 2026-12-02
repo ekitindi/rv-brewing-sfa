@@ -180,6 +180,22 @@ ERP mapping fields are noted where applicable (see `docs/ODOO_INTEGRATION.md`).
 
 ---
 
+## Monthly Excel Analytics Tables (`master_sales_data.xlsx` Sync)
+
+Synced idempotently from `master_sales_data.xlsx` via `scripts/sync_master_excel.py`
+and `POST /import/sync-master-excel`:
+
+- **SkuMonthlyVolume** — `(rep_id, sku_id, year, month)` unique, `volume` in **Cases**.
+- **DealerMonthlyPerformance** — `(distributor_id, year, month)` unique, `target` / `actual` in **Cases**.
+- **DistributorCollectionMonthly** — `(distributor_id, year, month)` unique, `sales_billed` / `collections_received` in **KES**.
+- **WeeklySales** — `(rep_id, year, month, week)` unique, `sales` in **Cases**.
+
+> **Units convention:** Sales targets, actuals, SKU volumes, dealer volumes, and weekly
+> sales are tracked in **Cases/Boxes**; distributor billing and collections are tracked
+> in **KES**.
+
+---
+
 ## Legacy quarter logic (preserved from `monthly_report_proper.py`)
 
 The existing script's quarter definitions and baseline logic carry over unchanged into

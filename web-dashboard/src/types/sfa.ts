@@ -22,10 +22,18 @@ export interface UserProfile {
   role: UserRole;
   regionId: string | null;
   territoryId: string | null;
+  region?: { id: string; name: string } | null;
+  territory?: { id: string; name: string } | null;
   active?: boolean;
 }
 
+export interface PeriodsResponse {
+  periods: Array<{ year: number; month: number }>;
+  latest: { year: number; month: number } | null;
+}
+
 export interface AchievementRow {
+  repId?: string | null;
   repName?: string | null;
   region?: string | null;
   territory?: string | null;
@@ -63,6 +71,100 @@ export interface ReportSummaryResponse {
   qtd: PeriodRollup;
   ytd: PeriodRollup;
   collectionActionTier: CollectionActionTier;
+}
+
+export interface RegionalComparisonRow {
+  regionId: string;
+  regionName: string;
+  repCount: number;
+  salesTarget: number;
+  salesActual: number;
+  achievementPct: number | null;
+  priorActual: number;
+  momPct: number | null;
+  qtdTarget: number;
+  qtdActual: number;
+  qtdAchievementPct: number | null;
+  salesBilledKes: number;
+  collectionsKes: number;
+  collectionRate: number | null;
+  actionTier: CollectionActionTier;
+  isUserRegion: boolean;
+}
+
+export interface RegionalComparisonResponse {
+  year: number;
+  month: number;
+  quarter: string;
+  regions: RegionalComparisonRow[];
+}
+
+export interface RepLeaderboardRow {
+  rank: number;
+  repId: string;
+  repName: string;
+  region: string;
+  territory: string;
+  salesTarget: number;
+  salesActual: number;
+  achievementPct: number | null;
+  qtdTarget: number;
+  qtdActual: number;
+  qtdAchievementPct: number | null;
+  collectionRate: number | null;
+  isCurrentUser: boolean;
+}
+
+export interface RepLeaderboardResponse {
+  year: number;
+  month: number;
+  quarter: string;
+  summary: {
+    totalReps: number;
+    avgAchievementPct: number | null;
+    topAchievementPct: number | null;
+    currentUserRank: number | null;
+  };
+  rows: RepLeaderboardRow[];
+}
+
+export interface RepDetailResponse {
+  year: number;
+  month: number;
+  quarter: string;
+  rep: {
+    id: string;
+    name: string;
+    phone: string;
+    region: string | null;
+    territory: string | null;
+  };
+  summary: {
+    baselinePeriod: { year: number; month: number; salesActual: number };
+    mtd: PeriodRollup;
+    qtd: PeriodRollup;
+    ytd: PeriodRollup;
+    collectionActionTier: CollectionActionTier;
+  };
+  skus: Array<{
+    skuId: string;
+    skuName: string;
+    skuCode: string | null;
+    uom: string;
+    volume: number;
+  }>;
+  distributors: Array<{
+    distributorId: string;
+    distributorName: string;
+    targetCases: number;
+    actualCases: number;
+    achievementPct: number | null;
+    salesBilledKes: number;
+    collectionsKes: number;
+    collectionRate: number | null;
+  }>;
+  weeklySales: Array<{ week: number; sales: number }>;
+  recentVisits: VisitRecord[];
 }
 
 export interface ChurnRow {
@@ -163,6 +265,7 @@ export interface CoverageResponse {
 
 export interface CollectionSummaryResponse {
   totalCollected: number;
+  salesBilled?: number | null;
   count: number;
   byPaymentMethod: {
     cash: number;
@@ -191,6 +294,13 @@ export interface RegionRecord {
   id: string;
   name: string;
   territories: Array<{ id: string; name: string; regionId: string }>;
+  users?: Array<{
+    id: string;
+    name: string;
+    role: UserRole;
+    territoryId: string | null;
+    active: boolean;
+  }>;
 }
 
 export interface SkuRecord {
@@ -217,4 +327,22 @@ export interface TargetRecord {
   rep?: { id: string; name: string } | null;
   region?: { id: string; name: string } | null;
   territory?: { id: string; name: string } | null;
+}
+
+export interface SyncStatusResponse {
+  masterExcelPath: string | null;
+  exists: boolean;
+  lastModified: string | null;
+  counts: {
+    regions: number;
+    territories: number;
+    reps: number;
+    skus: number;
+    distributors: number;
+    targets: number;
+    skuMonthlyVolumes: number;
+    dealerPerformances: number;
+    distributorCollections: number;
+    weeklySales: number;
+  };
 }

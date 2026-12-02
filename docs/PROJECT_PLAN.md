@@ -139,8 +139,12 @@ See [`docs/TESTING_AND_TRACKING.md`](TESTING_AND_TRACKING.md) for how to track p
 4. [x] **Regional/National manager dashboard (`/manager`)**: team roster performance table, region drill-down using the interactive SVG Kenya map, competitor intelligence & Share-of-Shelf rollup, and outlet coverage/visit-frequency compliance view.
 5. [x] **C-suite dashboard (`/executive`)**: company-wide KPI summary, MTD/QTD/YTD & payment-method charts, quarterly growth vs prior-quarter baseline, distributor churn watch, and print/PDF + CSV snapshot export.
 6. [x] Map component (`KenyaMap`): interactive SVG Kenya map wired to live regional achievement aggregates from `/reports/achievement` (colour-coded by achievement %, click to drill into a region).
-7. [~] "Export like before" buttons (`Export XLSX` / `Export PPTX`): UI buttons wired to `/reports/export/:format` with graceful status notice; Python reporting microservice itself remains optional/pending.
-8. [x] **Admin setup page (`/admin`)**: manage users, monthly targets, and product SKUs.
+7. [x] "Export like before" buttons (`Export XLSX` / `Export PPTX`): wired to `GET /reports/export/:format`, executing the external monthly report Python script (`scripts/run_monthly_report.py`) to generate and download `Sales_Report_<Month>_<Year>.xlsx` and `Sales_Presentation_<Month>_<Year>.pptx`.
+8. [x] **Team, Regions & Master Data Management (`/manage`)**: `national_manager` and `admin` can create/edit reps & regional managers, create/edit regions & territories, manage targets/SKUs, and trigger `POST /import/sync-master-excel` to sync `master_sales_data.xlsx`.
+9. [x] **Role-Based Viewing & Comparisons**:
+   - `csuite` & `national_manager`: global, regional, and individual rep drill-down (`/rep/:repId`).
+   - `regional_manager`: detailed view of reps in their own region + all-regions comparison (`/manager`).
+   - `rep`: own territory details (`/rep`) + company-wide peer comparison leaderboard (`/reports/rep-leaderboard`).
 
 ### Phase 3 — Mobile App (4–6 weeks, the largest phase)
 1. Scaffold Flutter project (`mobile-app/`), set up local SQLite schema (`drift`)

@@ -1,8 +1,10 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
+import { useAuth } from "../context/AuthContext";
 import { apiFetch } from "../lib/api";
 import type {
   RegionRecord,
   SkuRecord,
+  SyncStatusResponse,
   TargetRecord,
   UserProfile,
   UserRole,
@@ -13,82 +15,143 @@ interface PeriodProps {
   month: number;
 }
 
-type AdminTab = "users" | "targets" | "skus";
+type ManageTab = "users" | "regions" | "targets" | "skus" | "sync";
 
 export default function AdminPage({ year, month }: PeriodProps) {
-  const [tab, setTab] = useState<AdminTab>("users");
+  const { user: currentUser } = useAuth();
+  const isAdmin = currentUser?.role === "admin";
+
+  const [tab, setTab] = useState<ManageTab>("users");
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [regions, setRegions] = useState<RegionRecord[]>([]);
   const [targets, setTargets] = useState<TargetRecord[]>([]);
   const [skus, setSkus] = useState<SkuRecord[]>([]);
+  const [syncStatus, setSyncStatus] = useState<SyncStatusResponse | null>(null);
+  const [syncing, setSyncing] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // New User form
+  // Create / Edit User state
+  const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [uName, setUName] = useState("");
   const [uPhone, setUPhone] = useState("");
   const [uEmail, setUEmail] = useState("");
   const [uPassword, setUPassword] = useState("changeme123");
   const [uRole, setURole] = useState<UserRole>("rep");
   const [uRegionId, setURegionId] = useState("");
+  const [uTerritoryId, setUTerritoryId] = useState("");
+
+  // Region & Territory management state
+  const [newRegionName, setNewRegionName] = useState("");
+  const [editRegionId, setEditRegionId] = useState("");
+  const [editRegionName, setEditRegionName] = useState("");
+  const [territoryRegionId, setTerritoryRegionId] = useState("");
+  const [newTerritoryName, setNewTerritoryName] = useState("");
 
   // Upsert Target form
   const [tRepId, setTRepId] = useState("");
   const [tRegionId, setTRegionId] = useState("");
-  const [tSalesTarget, setTSalesTarget] = useState("300000");
-  const [tColTarget, setTColTarget] = useState("250000");
+  const [tSalesTarget, setTSalesTarget] = useState("5000");
+  const [tColTarget, setTColTarget] = useState("500000");
 
   // New SKU form
   const [sName, setSName] = useState("");
   const [sCode, setSCode] = useState("");
   const [sCategory, setSCategory] = useState("");
-  const [sPrice, setSPrice] = useState("1000");
+  const [sPrice, setSPrice] = useState("0");
 
   const loadAll = useCallback(async () => {
     setError(null);
     try {
-      const [uRes, rRes, tRes, sRes] = await Promise.all([
+      const [uRes, rRes, tRes, sRes, syncRes] = await Promise.all([
         apiFetch<UserProfile[]>("/users"),
         apiFetch<RegionRecord[]>("/regions"),
         apiFetch<TargetRecord[]>(`/targets?year=${year}&month=${month}`),
         apiFetch<SkuRecord[]>("/skus?includeInactive=true"),
+        apiFetch<SyncStatusResponse>("/import/sync-status"),
       ]);
       setUsers(uRes);
       setRegions(rRes);
       setTargets(tRes);
       setSkus(sRes);
+      setSyncStatus(syncRes);
+      if (rRes.length > 0 && !territoryRegionId) {
+        setTerritoryRegionId(rRes[0].id);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load admin data");
+      setError(err instanceof Error ? err.message : "Failed to load management data");
     }
-  }, [year, month]);
+  }, [year, month, territoryRegionId]);
 
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
 
-  async function handleCreateUser(e: FormEvent) {
+  const selectedRegionObj = regions.find((r) => r.id === uRegionId);
+  const territoryOptions = selectedRegionObj?.territories ?? [];
+
+  function startEditUser(u: UserProfile) {
+    setEditingUserId(u.id);
+    setUName(u.name);
+    setUPhone(u.phone);
+    setUEmail(u.email ?? "");
+    setUPassword("");
+    setURole(u.role);
+    setURegionId(u.regionId ?? "");
+    setUTerritoryId(u.territoryId ?? "");
+    setMessage(null);
+    setError(null);
+  }
+
+  function resetUserForm() {
+    setEditingUserId(null);
+    setUName("");
+    setUPhone("");
+    setUEmail("");
+    setUPassword("changeme123");
+    setURole("rep");
+    setURegionId("");
+    setUTerritoryId("");
+  }
+
+  async function handleSaveUser(e: FormEvent) {
     e.preventDefault();
     setMessage(null);
     setError(null);
     try {
-      await apiFetch("/users", {
-        method: "POST",
-        body: JSON.stringify({
-          name: uName,
-          phone: uPhone,
-          email: uEmail.trim() ? uEmail.trim() : null,
-          password: uPassword,
-          role: uRole,
-          regionId: uRegionId || null,
-        }),
-      });
-      setUName("");
-      setUPhone("");
-      setUEmail("");
-      setMessage("User created successfully.");
+      if (editingUserId) {
+        await apiFetch(`/users/${editingUserId}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            name: uName,
+            phone: uPhone,
+            email: uEmail.trim() ? uEmail.trim() : null,
+            ...(uPassword.trim().length >= 8 ? { password: uPassword } : {}),
+            role: uRole,
+            regionId: uRegionId || null,
+            territoryId: uTerritoryId || null,
+          }),
+        });
+        setMessage(`Updated ${uName}.`);
+      } else {
+        await apiFetch("/users", {
+          method: "POST",
+          body: JSON.stringify({
+            name: uName,
+            phone: uPhone,
+            email: uEmail.trim() ? uEmail.trim() : null,
+            password: uPassword,
+            role: uRole,
+            regionId: uRegionId || null,
+            territoryId: uTerritoryId || null,
+          }),
+        });
+        setMessage("User created successfully.");
+      }
+      resetUserForm();
       await loadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create user");
+      setError(err instanceof Error ? err.message : "Failed to save user");
     }
   }
 
@@ -104,6 +167,60 @@ export default function AdminPage({ year, month }: PeriodProps) {
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update user");
+    }
+  }
+
+  async function handleCreateRegion(e: FormEvent) {
+    e.preventDefault();
+    setMessage(null);
+    setError(null);
+    try {
+      await apiFetch("/regions", {
+        method: "POST",
+        body: JSON.stringify({ name: newRegionName }),
+      });
+      setNewRegionName("");
+      setMessage("Region created.");
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create region");
+    }
+  }
+
+  async function handleRenameRegion(e: FormEvent) {
+    e.preventDefault();
+    if (!editRegionId) return;
+    setMessage(null);
+    setError(null);
+    try {
+      await apiFetch(`/regions/${editRegionId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ name: editRegionName }),
+      });
+      setEditRegionId("");
+      setEditRegionName("");
+      setMessage("Region updated.");
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update region");
+    }
+  }
+
+  async function handleCreateTerritory(e: FormEvent) {
+    e.preventDefault();
+    if (!territoryRegionId) return;
+    setMessage(null);
+    setError(null);
+    try {
+      await apiFetch(`/regions/${territoryRegionId}/territories`, {
+        method: "POST",
+        body: JSON.stringify({ name: newTerritoryName }),
+      });
+      setNewTerritoryName("");
+      setMessage("Territory added.");
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create territory");
     }
   }
 
@@ -141,6 +258,7 @@ export default function AdminPage({ year, month }: PeriodProps) {
           name: sName,
           code: sCode.trim() ? sCode.trim() : null,
           category: sCategory.trim() ? sCategory.trim() : null,
+          uom: "case",
           unitPrice: Number(sPrice),
         }),
       });
@@ -154,28 +272,76 @@ export default function AdminPage({ year, month }: PeriodProps) {
     }
   }
 
+  async function handleSyncExcel() {
+    setMessage(null);
+    setError(null);
+    setSyncing(true);
+    try {
+      const res = await apiFetch<{
+        targetsImported: number;
+        skuVolumesImported: number;
+        dealerPerformancesImported: number;
+        collectionsImported: number;
+        weeklySalesImported: number;
+      }>("/import/sync-master-excel", { method: "POST" });
+      setMessage(
+        `Synced master_sales_data.xlsx: ${res.targetsImported} targets, ${res.skuVolumesImported} SKU rows, ${res.dealerPerformancesImported} dealer rows, ${res.collectionsImported} collections, ${res.weeklySalesImported} weekly rows.`
+      );
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Master Excel sync failed");
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  const availableRoles: Array<{ value: UserRole; label: string }> = isAdmin
+    ? [
+        { value: "rep", label: "Sales Rep" },
+        { value: "regional_manager", label: "Regional Manager" },
+        { value: "national_manager", label: "National Sales Manager" },
+        { value: "csuite", label: "C-Suite" },
+        { value: "admin", label: "Admin" },
+      ]
+    : [
+        { value: "rep", label: "Sales Rep" },
+        { value: "regional_manager", label: "Regional Manager" },
+      ];
+
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-slate-900">Admin Setup</h1>
+        <h1 className="text-2xl font-bold text-slate-900">
+          Team, Regions &amp; Master Data Management
+        </h1>
         <p className="text-sm text-slate-500">
-          Manage users, monthly targets, and product SKUs
+          {isAdmin
+            ? "Manage all users, regions, territories, targets, SKUs, and Excel sync"
+            : "Create and assign sales reps & regional managers, manage regions/territories, and sync monthly Excel data"}
         </p>
       </div>
 
-      <div className="flex gap-2 border-b border-slate-200">
-        {(["users", "targets", "skus"] as const).map((t) => (
+      <div className="flex flex-wrap gap-2 border-b border-slate-200">
+        {(
+          [
+            { key: "users", label: "Users & Assignments" },
+            { key: "regions", label: "Regions & Territories" },
+            { key: "targets", label: "Targets" },
+            { key: "skus", label: "SKUs" },
+            { key: "sync", label: "Master Excel Sync" },
+          ] as const
+        ).map((t) => (
           <button
-            key={t}
+            key={t.key}
             type="button"
-            onClick={() => setTab(t)}
-            className={`px-4 py-2 text-sm font-medium border-b-2 capitalize ${
-              tab === t
+            onClick={() => setTab(t.key)}
+            className={`px-4 py-2 text-sm font-medium border-b-2 ${
+              tab === t.key
                 ? "border-amber-600 text-amber-700"
                 : "border-transparent text-slate-500 hover:text-slate-800"
             }`}
           >
-            {t}
+            {t.label}
           </button>
         ))}
       </div>
@@ -194,10 +360,24 @@ export default function AdminPage({ year, month }: PeriodProps) {
       {tab === "users" && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <form
-            onSubmit={handleCreateUser}
+            onSubmit={handleSaveUser}
             className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm space-y-3"
           >
-            <h2 className="text-sm font-semibold text-slate-900">Add User</h2>
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-slate-900">
+                {editingUserId ? "Edit User & Assignment" : "Create User"}
+              </h2>
+              {editingUserId && (
+                <button
+                  type="button"
+                  onClick={resetUserForm}
+                  className="text-xs text-slate-500 underline"
+                >
+                  Cancel edit
+                </button>
+              )}
+            </div>
+
             <input
               type="text"
               placeholder="Full name"
@@ -223,11 +403,15 @@ export default function AdminPage({ year, month }: PeriodProps) {
             />
             <input
               type="password"
-              placeholder="Initial password (min 8 chars)"
+              placeholder={
+                editingUserId
+                  ? "New password (leave blank to keep)"
+                  : "Initial password (min 8 chars)"
+              }
               value={uPassword}
               onChange={(e) => setUPassword(e.target.value)}
-              required
-              minLength={8}
+              required={!editingUserId}
+              minLength={editingUserId && !uPassword ? undefined : 8}
               className="w-full border border-slate-300 rounded px-3 py-1.5 text-sm"
             />
             <select
@@ -235,21 +419,37 @@ export default function AdminPage({ year, month }: PeriodProps) {
               onChange={(e) => setURole(e.target.value as UserRole)}
               className="w-full border border-slate-300 rounded px-3 py-1.5 text-sm bg-white"
             >
-              <option value="rep">Rep</option>
-              <option value="regional_manager">Regional Manager</option>
-              <option value="national_manager">National Manager</option>
-              <option value="csuite">C-Suite</option>
-              <option value="admin">Admin</option>
+              {availableRoles.map((r) => (
+                <option key={r.value} value={r.value}>
+                  {r.label}
+                </option>
+              ))}
             </select>
             <select
               value={uRegionId}
-              onChange={(e) => setURegionId(e.target.value)}
+              onChange={(e) => {
+                setURegionId(e.target.value);
+                setUTerritoryId("");
+              }}
               className="w-full border border-slate-300 rounded px-3 py-1.5 text-sm bg-white"
             >
-              <option value="">No region (National / Admin)</option>
+              <option value="">No region assigned</option>
               {regions.map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.name}
+                </option>
+              ))}
+            </select>
+            <select
+              value={uTerritoryId}
+              onChange={(e) => setUTerritoryId(e.target.value)}
+              disabled={!uRegionId}
+              className="w-full border border-slate-300 rounded px-3 py-1.5 text-sm bg-white disabled:bg-slate-100"
+            >
+              <option value="">No territory assigned</option>
+              {territoryOptions.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
                 </option>
               ))}
             </select>
@@ -257,7 +457,7 @@ export default function AdminPage({ year, month }: PeriodProps) {
               type="submit"
               className="w-full bg-amber-600 hover:bg-amber-700 text-white text-sm font-medium py-2 rounded"
             >
-              Create User
+              {editingUserId ? "Save Changes" : "Create User"}
             </button>
           </form>
 
@@ -271,40 +471,200 @@ export default function AdminPage({ year, month }: PeriodProps) {
                   <th className="py-2">Name</th>
                   <th>Phone</th>
                   <th>Role</th>
+                  <th>Region / Territory</th>
                   <th>Status</th>
-                  <th className="text-right">Action</th>
+                  <th className="text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {users.map((u) => (
-                  <tr key={u.id} className="border-b border-slate-100">
-                    <td className="py-2 font-medium text-slate-900">{u.name}</td>
-                    <td>{u.phone}</td>
-                    <td className="capitalize">{u.role.replace("_", " ")}</td>
-                    <td>
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                          u.active
-                            ? "bg-emerald-100 text-emerald-700"
-                            : "bg-slate-200 text-slate-600"
-                        }`}
-                      >
-                        {u.active ? "Active" : "Disabled"}
-                      </span>
-                    </td>
-                    <td className="text-right">
-                      <button
-                        type="button"
-                        onClick={() => void toggleUserActive(u)}
-                        className="text-xs font-medium text-amber-700 hover:underline"
-                      >
-                        {u.active ? "Disable" : "Enable"}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {users.map((u) => {
+                  const canManageUser =
+                    isAdmin || u.role === "rep" || u.role === "regional_manager";
+                  return (
+                    <tr key={u.id} className="border-b border-slate-100">
+                      <td className="py-2 font-medium text-slate-900">{u.name}</td>
+                      <td className="text-xs text-slate-600">{u.phone}</td>
+                      <td className="capitalize text-xs">{u.role.replace("_", " ")}</td>
+                      <td className="text-xs text-slate-600">
+                        {u.region?.name ?? "—"}
+                        {u.territory?.name ? ` / ${u.territory.name}` : ""}
+                      </td>
+                      <td>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                            u.active
+                              ? "bg-emerald-100 text-emerald-700"
+                              : "bg-slate-200 text-slate-600"
+                          }`}
+                        >
+                          {u.active ? "Active" : "Inactive"}
+                        </span>
+                      </td>
+                      <td className="text-right space-x-2 whitespace-nowrap">
+                        {canManageUser ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => startEditUser(u)}
+                              className="text-xs font-medium text-slate-700 hover:underline"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void toggleUserActive(u)}
+                              className="text-xs font-medium text-amber-700 hover:underline"
+                            >
+                              {u.active ? "Disable" : "Enable"}
+                            </button>
+                          </>
+                        ) : (
+                          <span className="text-xs text-slate-400">Protected</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {tab === "regions" && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="space-y-4">
+            <form
+              onSubmit={handleCreateRegion}
+              className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm space-y-3"
+            >
+              <h2 className="text-sm font-semibold text-slate-900">Create Region</h2>
+              <input
+                type="text"
+                placeholder="Region name (e.g. Coast)"
+                value={newRegionName}
+                onChange={(e) => setNewRegionName(e.target.value)}
+                required
+                className="w-full border border-slate-300 rounded px-3 py-1.5 text-sm"
+              />
+              <button
+                type="submit"
+                className="w-full bg-amber-600 hover:bg-amber-700 text-white text-sm font-medium py-2 rounded"
+              >
+                Create Region
+              </button>
+            </form>
+
+            <form
+              onSubmit={handleRenameRegion}
+              className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm space-y-3"
+            >
+              <h2 className="text-sm font-semibold text-slate-900">Rename Region</h2>
+              <select
+                value={editRegionId}
+                onChange={(e) => {
+                  setEditRegionId(e.target.value);
+                  const found = regions.find((r) => r.id === e.target.value);
+                  setEditRegionName(found?.name ?? "");
+                }}
+                required
+                className="w-full border border-slate-300 rounded px-3 py-1.5 text-sm bg-white"
+              >
+                <option value="">Select region...</option>
+                {regions.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                placeholder="New region name"
+                value={editRegionName}
+                onChange={(e) => setEditRegionName(e.target.value)}
+                required
+                className="w-full border border-slate-300 rounded px-3 py-1.5 text-sm"
+              />
+              <button
+                type="submit"
+                className="w-full bg-slate-800 hover:bg-slate-900 text-white text-sm font-medium py-2 rounded"
+              >
+                Update Region
+              </button>
+            </form>
+
+            <form
+              onSubmit={handleCreateTerritory}
+              className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm space-y-3"
+            >
+              <h2 className="text-sm font-semibold text-slate-900">Add Territory</h2>
+              <select
+                value={territoryRegionId}
+                onChange={(e) => setTerritoryRegionId(e.target.value)}
+                required
+                className="w-full border border-slate-300 rounded px-3 py-1.5 text-sm bg-white"
+              >
+                {regions.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                placeholder="Territory name (e.g. Mombasa)"
+                value={newTerritoryName}
+                onChange={(e) => setNewTerritoryName(e.target.value)}
+                required
+                className="w-full border border-slate-300 rounded px-3 py-1.5 text-sm"
+              />
+              <button
+                type="submit"
+                className="w-full bg-amber-600 hover:bg-amber-700 text-white text-sm font-medium py-2 rounded"
+              >
+                Add Territory
+              </button>
+            </form>
+          </div>
+
+          <div className="lg:col-span-2 space-y-4">
+            {regions.map((reg) => {
+              const managers = (reg.users ?? []).filter(
+                (u) => u.role === "regional_manager"
+              );
+              const reps = (reg.users ?? []).filter((u) => u.role === "rep");
+              return (
+                <div
+                  key={reg.id}
+                  className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm space-y-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-base font-semibold text-slate-900">
+                      {reg.name}
+                    </h3>
+                    <span className="text-xs text-slate-500">
+                      {reg.territories.length} territories • {reps.length} reps
+                    </span>
+                  </div>
+                  <div className="text-xs text-slate-600">
+                    <strong>Regional Manager(s):</strong>{" "}
+                    {managers.length > 0
+                      ? managers.map((m) => m.name).join(", ")
+                      : "None assigned"}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {reg.territories.map((t) => (
+                      <span
+                        key={t.id}
+                        className="px-2 py-0.5 text-xs rounded bg-slate-100 text-slate-700 border border-slate-200"
+                      >
+                        {t.name}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
@@ -347,7 +707,7 @@ export default function AdminPage({ year, month }: PeriodProps) {
             <input
               type="number"
               min="0"
-              placeholder="Sales target (KES)"
+              placeholder="Sales target (Cases)"
               value={tSalesTarget}
               onChange={(e) => setTSalesTarget(e.target.value)}
               required
@@ -378,9 +738,9 @@ export default function AdminPage({ year, month }: PeriodProps) {
                 <tr className="text-left border-b border-slate-200 text-xs text-slate-500">
                   <th className="py-2">Rep</th>
                   <th>Region</th>
-                  <th className="text-right">Sales Target</th>
-                  <th className="text-right">Sales Actual</th>
-                  <th className="text-right">Collection Target</th>
+                  <th className="text-right">Target (Cases)</th>
+                  <th className="text-right">Actual (Cases)</th>
+                  <th className="text-right">Billed (KES)</th>
                 </tr>
               </thead>
               <tbody>
@@ -394,7 +754,7 @@ export default function AdminPage({ year, month }: PeriodProps) {
                     <td className="text-right">{t.salesActual.toLocaleString()}</td>
                     <td className="text-right">
                       {t.collectionTarget !== null
-                        ? t.collectionTarget.toLocaleString()
+                        ? `KES ${t.collectionTarget.toLocaleString()}`
                         : "—"}
                     </td>
                   </tr>
@@ -429,7 +789,7 @@ export default function AdminPage({ year, month }: PeriodProps) {
             />
             <input
               type="text"
-              placeholder="Category (e.g. Beer / Spirits)"
+              placeholder="Category"
               value={sCategory}
               onChange={(e) => setSCategory(e.target.value)}
               className="w-full border border-slate-300 rounded px-3 py-1.5 text-sm"
@@ -481,6 +841,102 @@ export default function AdminPage({ year, month }: PeriodProps) {
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {tab === "sync" && (
+        <div className="bg-white rounded-lg border border-slate-200 p-5 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">
+                Master Excel Monthly Sync
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Source path:{" "}
+                <code className="bg-slate-100 px-1.5 py-0.5 rounded">
+                  {syncStatus?.masterExcelPath ?? "Not configured"}
+                </code>
+              </p>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Status:{" "}
+                {syncStatus?.exists ? (
+                  <span className="text-emerald-700 font-medium">
+                    File found (last modified{" "}
+                    {syncStatus.lastModified
+                      ? new Date(syncStatus.lastModified).toLocaleString()
+                      : "unknown"}
+                    )
+                  </span>
+                ) : (
+                  <span className="text-red-600 font-medium">File not found</span>
+                )}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              disabled={syncing || !syncStatus?.exists}
+              onClick={() => void handleSyncExcel()}
+              className="px-4 py-2 text-sm font-semibold rounded bg-amber-600 hover:bg-amber-700 text-white disabled:opacity-50"
+            >
+              {syncing ? "Syncing Excel..." : "Sync Master Excel Now"}
+            </button>
+          </div>
+
+          {syncStatus && (
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-2 border-t border-slate-100 text-xs">
+              <div className="p-2.5 bg-slate-50 rounded border border-slate-200">
+                <div className="text-slate-500">Regions</div>
+                <div className="text-lg font-bold text-slate-900">{syncStatus.counts.regions}</div>
+              </div>
+              <div className="p-2.5 bg-slate-50 rounded border border-slate-200">
+                <div className="text-slate-500">Territories</div>
+                <div className="text-lg font-bold text-slate-900">{syncStatus.counts.territories}</div>
+              </div>
+              <div className="p-2.5 bg-slate-50 rounded border border-slate-200">
+                <div className="text-slate-500">Sales Reps</div>
+                <div className="text-lg font-bold text-slate-900">{syncStatus.counts.reps}</div>
+              </div>
+              <div className="p-2.5 bg-slate-50 rounded border border-slate-200">
+                <div className="text-slate-500">Rep Targets</div>
+                <div className="text-lg font-bold text-slate-900">{syncStatus.counts.targets}</div>
+              </div>
+              <div className="p-2.5 bg-slate-50 rounded border border-slate-200">
+                <div className="text-slate-500">SKU Volumes</div>
+                <div className="text-lg font-bold text-slate-900">
+                  {syncStatus.counts.skuMonthlyVolumes}
+                </div>
+              </div>
+              <div className="p-2.5 bg-slate-50 rounded border border-slate-200">
+                <div className="text-slate-500">SKUs</div>
+                <div className="text-lg font-bold text-slate-900">{syncStatus.counts.skus}</div>
+              </div>
+              <div className="p-2.5 bg-slate-50 rounded border border-slate-200">
+                <div className="text-slate-500">Distributors</div>
+                <div className="text-lg font-bold text-slate-900">
+                  {syncStatus.counts.distributors}
+                </div>
+              </div>
+              <div className="p-2.5 bg-slate-50 rounded border border-slate-200">
+                <div className="text-slate-500">Dealer Records</div>
+                <div className="text-lg font-bold text-slate-900">
+                  {syncStatus.counts.dealerPerformances}
+                </div>
+              </div>
+              <div className="p-2.5 bg-slate-50 rounded border border-slate-200">
+                <div className="text-slate-500">Collection Rows</div>
+                <div className="text-lg font-bold text-slate-900">
+                  {syncStatus.counts.distributorCollections}
+                </div>
+              </div>
+              <div className="p-2.5 bg-slate-50 rounded border border-slate-200">
+                <div className="text-slate-500">Weekly Rows</div>
+                <div className="text-lg font-bold text-slate-900">
+                  {syncStatus.counts.weeklySales}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

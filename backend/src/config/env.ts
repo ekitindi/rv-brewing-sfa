@@ -31,6 +31,12 @@ export const env = {
   JWT_ACCESS_EXPIRES_IN: process.env.JWT_ACCESS_EXPIRES_IN || "1h",
   JWT_REFRESH_SECRET: rawRefreshSecret || `${jwtSecret}-refresh`,
   JWT_REFRESH_EXPIRES_DAYS: Number.isFinite(parsedRefreshDays) && parsedRefreshDays > 0 ? parsedRefreshDays : 30,
+  reports: {
+    masterExcelPath: process.env.MASTER_EXCEL_PATH || "",
+    reportScriptPath: process.env.REPORT_SCRIPT_PATH || "",
+    reportOutputDir: process.env.REPORT_OUTPUT_DIR || "",
+    pythonBin: process.env.PYTHON_BIN || "python3",
+  },
   odoo: {
     enabled: process.env.ODOO_ENABLED === "true",
     url: process.env.ODOO_URL || "",
