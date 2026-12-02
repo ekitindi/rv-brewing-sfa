@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import Layout from "./components/Layout";
 import { AuthProvider, useAuth } from "./context/AuthContext";
+import { SyncProvider, useSync } from "./context/SyncContext";
 import { apiFetch } from "./lib/api";
 import AdminPage from "./pages/AdminPage";
 import AppraisalsPage from "./pages/AppraisalsPage";
@@ -66,18 +67,23 @@ function HomeRedirect() {
 
 function AppRoutes() {
   const { user } = useAuth();
+  const { dataVersion } = useSync();
   const now = new Date();
   const [period, setPeriod] = useState({
     year: now.getUTCFullYear(),
     month: now.getUTCMonth() + 1,
   });
   const [availableYears, setAvailableYears] = useState<number[]>([]);
+  const userPickedPeriodRef = useRef(false);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user) {
+      userPickedPeriodRef.current = false;
+      return;
+    }
     apiFetch<PeriodsResponse>("/reports/periods")
       .then((res) => {
-        if (res.latest) {
+        if (res.latest && !userPickedPeriodRef.current) {
           setPeriod({ year: res.latest.year, month: res.latest.month });
         }
         const years = Array.from(new Set(res.periods.map((p) => p.year)));
@@ -86,9 +92,10 @@ function AppRoutes() {
       .catch(() => {
         // Keep current calendar period if periods lookup fails.
       });
-  }, [user]);
+  }, [user, dataVersion]);
 
   function handleChangePeriod(year: number, month: number) {
+    userPickedPeriodRef.current = true;
     setPeriod({ year, month });
   }
 
@@ -212,9 +219,11 @@ function AppRoutes() {
 export default function App() {
   return (
     <AuthProvider>
-      <BrowserRouter>
-        <AppRoutes />
-      </BrowserRouter>
+      <SyncProvider>
+        <BrowserRouter>
+          <AppRoutes />
+        </BrowserRouter>
+      </SyncProvider>
     </AuthProvider>
   );
 }

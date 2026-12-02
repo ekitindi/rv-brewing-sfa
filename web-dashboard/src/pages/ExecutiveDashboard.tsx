@@ -16,6 +16,7 @@ import PerformanceKpiStrip, {
   buildStripFromRegion,
 } from "../components/PerformanceKpiStrip";
 import RegionalComparisonTable from "../components/RegionalComparisonTable";
+import { useSync } from "../context/SyncContext";
 import { apiDownload, apiFetch, exportCsv } from "../lib/api";
 import type {
   AchievementResponse,
@@ -36,6 +37,7 @@ function fmtPct(val: number | null): string {
 }
 
 export default function ExecutiveDashboard({ year, month }: PeriodProps) {
+  const { dataVersion } = useSync();
   const [summary, setSummary] = useState<ReportSummaryResponse | null>(null);
   const [achievement, setAchievement] = useState<AchievementResponse | null>(null);
   const [regionalComp, setRegionalComp] = useState<RegionalComparisonResponse | null>(null);
@@ -50,7 +52,7 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setLoading(true);
+    setLoading((prev) => prev || !summary);
     setError(null);
     const qs = `?year=${year}&month=${month}`;
     Promise.all([
@@ -71,7 +73,8 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
         setError(err instanceof Error ? err.message : "Failed to load executive summary")
       )
       .finally(() => setLoading(false));
-  }, [year, month]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [year, month, dataVersion]);
 
   async function handlePythonExport(format: "xlsx" | "pptx") {
     setExportStatus(null);

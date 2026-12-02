@@ -1,5 +1,6 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { useAuth } from "../context/AuthContext";
+import { useSync } from "../context/SyncContext";
 import { apiFetch } from "../lib/api";
 import type {
   RegionRecord,
@@ -19,6 +20,7 @@ type ManageTab = "users" | "regions" | "targets" | "skus" | "sync";
 
 export default function AdminPage({ year, month }: PeriodProps) {
   const { user: currentUser } = useAuth();
+  const { status: liveSync, dataVersion } = useSync();
   const isAdmin = currentUser?.role === "admin";
 
   const [tab, setTab] = useState<ManageTab>("users");
@@ -85,7 +87,7 @@ export default function AdminPage({ year, month }: PeriodProps) {
 
   useEffect(() => {
     void loadAll();
-  }, [loadAll]);
+  }, [loadAll, dataVersion]);
 
   const selectedRegionObj = regions.find((r) => r.id === uRegionId);
   const territoryOptions = selectedRegionObj?.territories ?? [];
@@ -871,15 +873,31 @@ export default function AdminPage({ year, month }: PeriodProps) {
                   <span className="text-red-600 font-medium">File not found</span>
                 )}
               </p>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Real-Time Watcher:{" "}
+                {liveSync?.watching ?? syncStatus?.watching ? (
+                  <span className="text-emerald-700 font-medium">
+                    Active (auto-syncs on workbook save
+                    {(liveSync?.lastSyncedAt ?? syncStatus?.lastSyncedAt)
+                      ? ` • last synced ${new Date(
+                          (liveSync?.lastSyncedAt ?? syncStatus?.lastSyncedAt) as string
+                        ).toLocaleString()}`
+                      : ""}
+                    )
+                  </span>
+                ) : (
+                  <span className="text-slate-600 font-medium">Inactive</span>
+                )}
+              </p>
             </div>
 
             <button
               type="button"
-              disabled={syncing || !syncStatus?.exists}
+              disabled={syncing || liveSync?.syncing || !syncStatus?.exists}
               onClick={() => void handleSyncExcel()}
               className="px-4 py-2 text-sm font-semibold rounded bg-amber-600 hover:bg-amber-700 text-white disabled:opacity-50"
             >
-              {syncing ? "Syncing Excel..." : "Sync Master Excel Now"}
+              {syncing || liveSync?.syncing ? "Syncing Excel..." : "Sync Master Excel Now"}
             </button>
           </div>
 

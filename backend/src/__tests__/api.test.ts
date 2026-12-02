@@ -12,6 +12,7 @@ jest.mock("../lib/prisma", () => ({
       findUnique: jest.fn(),
       findFirst: jest.fn(),
       findMany: jest.fn().mockResolvedValue([]),
+      count: jest.fn().mockResolvedValue(0),
       create: jest.fn(),
       upsert: jest.fn(),
       update: jest.fn(),
@@ -25,23 +26,27 @@ jest.mock("../lib/prisma", () => ({
     region: {
       findUnique: jest.fn(),
       findMany: jest.fn().mockResolvedValue([]),
+      count: jest.fn().mockResolvedValue(0),
       create: jest.fn(),
       update: jest.fn(),
     },
     territory: {
       findUnique: jest.fn(),
       findMany: jest.fn().mockResolvedValue([]),
+      count: jest.fn().mockResolvedValue(0),
       create: jest.fn(),
       update: jest.fn(),
     },
     sKU: {
       findMany: jest.fn().mockResolvedValue([]),
+      count: jest.fn().mockResolvedValue(0),
       upsert: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
     },
     outlet: {
       findMany: jest.fn().mockResolvedValue([]),
+      count: jest.fn().mockResolvedValue(0),
       findUnique: jest.fn(),
       findFirst: jest.fn(),
       create: jest.fn(),
@@ -62,6 +67,7 @@ jest.mock("../lib/prisma", () => ({
     },
     target: {
       findMany: jest.fn().mockResolvedValue([]),
+      count: jest.fn().mockResolvedValue(0),
       findUnique: jest.fn(),
       upsert: jest.fn(),
       create: jest.fn(),
@@ -70,18 +76,22 @@ jest.mock("../lib/prisma", () => ({
     },
     skuMonthlyVolume: {
       findMany: jest.fn().mockResolvedValue([]),
+      count: jest.fn().mockResolvedValue(0),
       upsert: jest.fn(),
     },
     dealerMonthlyPerformance: {
       findMany: jest.fn().mockResolvedValue([]),
+      count: jest.fn().mockResolvedValue(0),
       upsert: jest.fn(),
     },
     distributorCollectionMonthly: {
       findMany: jest.fn().mockResolvedValue([]),
+      count: jest.fn().mockResolvedValue(0),
       upsert: jest.fn(),
     },
     weeklySales: {
       findMany: jest.fn().mockResolvedValue([]),
+      count: jest.fn().mockResolvedValue(0),
       upsert: jest.fn(),
     },
   },
@@ -861,6 +871,47 @@ describe("Phase 1 API endpoints", () => {
         dealerPerformancesImported: 0,
         collectionsImported: 0,
         weeklySalesImported: 0,
+      });
+    });
+
+    it("exposes live-status to all roles and gates sync-status to national_manager/admin", async () => {
+      const repToken = makeToken({ id: REP_ID, role: "rep" });
+      const liveRes = await request(app)
+        .get("/import/live-status")
+        .set("Authorization", `Bearer ${repToken}`);
+      expect(liveRes.status).toBe(200);
+      expect(liveRes.body).toMatchObject({
+        watching: false,
+        syncing: false,
+        version: 0,
+      });
+
+      const forbiddenStatus = await request(app)
+        .get("/import/sync-status")
+        .set("Authorization", `Bearer ${repToken}`);
+      expect(forbiddenStatus.status).toBe(403);
+
+      const natMgrToken = makeToken({ id: ADMIN_ID, role: "national_manager" });
+      const mgrStatus = await request(app)
+        .get("/import/sync-status")
+        .set("Authorization", `Bearer ${natMgrToken}`);
+      expect(mgrStatus.status).toBe(200);
+      expect(mgrStatus.body).toMatchObject({
+        watching: false,
+        syncing: false,
+        version: 0,
+        counts: {
+          regions: 0,
+          territories: 0,
+          reps: 0,
+          skus: 0,
+          distributors: 0,
+          targets: 0,
+          skuMonthlyVolumes: 0,
+          dealerPerformances: 0,
+          distributorCollections: 0,
+          weeklySales: 0,
+        },
       });
     });
   });

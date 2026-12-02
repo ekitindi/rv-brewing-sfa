@@ -10,6 +10,7 @@ import {
 } from "recharts";
 import KpiCard from "../components/KpiCard";
 import { useAuth } from "../context/AuthContext";
+import { useSync } from "../context/SyncContext";
 import { apiFetch, exportCsv } from "../lib/api";
 import type { AppraisalEntityRow, AppraisalsResponse } from "../types/sfa";
 
@@ -117,6 +118,7 @@ function AppraisalScoreTable({
 
 export default function AppraisalsPage() {
   const { user } = useAuth();
+  const { dataVersion } = useSync();
   const [periodType, setPeriodType] = useState<"quarterly" | "yearly">("quarterly");
   const [selectedYear, setSelectedYear] = useState<number | null>(null);
   const [selectedQuarter, setSelectedQuarter] = useState<number | null>(null);
@@ -126,7 +128,7 @@ export default function AppraisalsPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setLoading(true);
+    setLoading((prev) => prev || !data);
     setError(null);
     const params = new URLSearchParams({ periodType });
     if (selectedYear !== null) params.set("year", String(selectedYear));
@@ -142,7 +144,8 @@ export default function AppraisalsPage() {
         setError(err instanceof Error ? err.message : "Failed to load appraisals")
       )
       .finally(() => setLoading(false));
-  }, [periodType, selectedYear, selectedQuarter]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [periodType, selectedYear, selectedQuarter, dataVersion]);
 
   function handlePeriodTypeChange(nextType: "quarterly" | "yearly") {
     setPeriodType(nextType);

@@ -453,6 +453,20 @@ export const openApiSpec = {
         responses: { "200": { description: "Binary XLSX or PPTX download" } },
       },
     },
+    "/import/live-status": {
+      get: {
+        tags: ["Import"],
+        summary: "Get live Master Excel auto-sync watcher status (all authenticated roles)",
+        responses: { "200": { description: "Live sync status and version" } },
+      },
+    },
+    "/import/events": {
+      get: {
+        tags: ["Import"],
+        summary: "SSE stream pushing real-time Master Excel sync status & version updates",
+        responses: { "200": { description: "text/event-stream of status events" } },
+      },
+    },
     "/import/sync-status": {
       get: {
         tags: ["Import"],

@@ -1,6 +1,7 @@
 import { ReactNode } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import { useSync } from "../context/SyncContext";
 import type { UserRole } from "../types/sfa";
 
 interface LayoutProps {
@@ -68,6 +69,7 @@ export default function Layout({
   children,
 }: LayoutProps) {
   const { user, logout } = useAuth();
+  const { status: syncStatus } = useSync();
   const navigate = useNavigate();
 
   const visibleNav = user
@@ -142,11 +144,61 @@ export default function Layout({
 
       <div className="flex-1 flex flex-col min-w-0">
         <header className="no-print bg-white border-b border-slate-200 px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="text-sm font-medium text-slate-600">
-            Reporting Period:{" "}
-            <span className="text-slate-900 font-semibold">
-              {MONTH_NAMES[month - 1]} {year}
-            </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="text-sm font-medium text-slate-600">
+              Reporting Period:{" "}
+              <span className="text-slate-900 font-semibold">
+                {MONTH_NAMES[month - 1]} {year}
+              </span>
+            </div>
+
+            {syncStatus && (
+              <span
+                title={
+                  syncStatus.lastError
+                    ? `Excel sync error: ${syncStatus.lastError}`
+                    : syncStatus.lastSyncedAt
+                    ? `Workbook last synced ${new Date(syncStatus.lastSyncedAt).toLocaleString()}`
+                    : "Live Excel Sync"
+                }
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border ${
+                  syncStatus.syncing
+                    ? "bg-amber-50 text-amber-800 border-amber-200"
+                    : syncStatus.lastError
+                    ? "bg-red-50 text-red-700 border-red-200"
+                    : syncStatus.watching
+                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                    : "bg-slate-100 text-slate-600 border-slate-200"
+                }`}
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    syncStatus.syncing
+                      ? "bg-amber-500 animate-pulse"
+                      : syncStatus.lastError
+                      ? "bg-red-500"
+                      : syncStatus.watching
+                      ? "bg-emerald-500"
+                      : "bg-slate-400"
+                  }`}
+                />
+                {syncStatus.syncing
+                  ? "Syncing workbook..."
+                  : syncStatus.lastError
+                  ? "Sync error"
+                  : syncStatus.watching
+                  ? `Live Excel Sync${
+                      syncStatus.lastSyncedAt
+                        ? ` • ${new Date(syncStatus.lastSyncedAt).toLocaleTimeString([], {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                            second: "2-digit",
+                          })}`
+                        : ""
+                    }`
+                  : "Auto-sync off"}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2">

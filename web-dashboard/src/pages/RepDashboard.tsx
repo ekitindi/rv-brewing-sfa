@@ -12,6 +12,7 @@ import PerformanceKpiStrip, {
   buildStripFromRepDetail,
 } from "../components/PerformanceKpiStrip";
 import { useAuth } from "../context/AuthContext";
+import { useSync } from "../context/SyncContext";
 import { apiFetch } from "../lib/api";
 import type { RepDetailResponse, RepLeaderboardResponse } from "../types/sfa";
 
@@ -26,6 +27,7 @@ function fmtPct(val: number | null): string {
 
 export default function RepDashboard({ year, month }: PeriodProps) {
   const { user } = useAuth();
+  const { dataVersion } = useSync();
   const [detail, setDetail] = useState<RepDetailResponse | null>(null);
   const [leaderboard, setLeaderboard] = useState<RepLeaderboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -33,7 +35,7 @@ export default function RepDashboard({ year, month }: PeriodProps) {
 
   useEffect(() => {
     if (!user) return;
-    setLoading(true);
+    setLoading((prev) => prev || !detail);
     setError(null);
     const qs = `?year=${year}&month=${month}`;
     Promise.all([
@@ -48,7 +50,8 @@ export default function RepDashboard({ year, month }: PeriodProps) {
         setError(err instanceof Error ? err.message : "Failed to load rep dashboard")
       )
       .finally(() => setLoading(false));
-  }, [user, year, month]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, year, month, dataVersion]);
 
   if (loading) {
     return <div className="text-sm text-slate-600">Loading your territory dashboard...</div>;

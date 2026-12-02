@@ -353,10 +353,42 @@ export interface TargetRecord {
   territory?: { id: string; name: string } | null;
 }
 
+export interface LiveSyncSummary {
+  regionsCreated: number;
+  territoriesCreated: number;
+  repsCreated: number;
+  targetsImported: number;
+  skuVolumesImported: number;
+  dealerPerformancesImported: number;
+  collectionsImported: number;
+  weeklySalesImported: number;
+}
+
+export interface LiveSyncStatus {
+  autoSyncEnabled: boolean;
+  watching: boolean;
+  syncing: boolean;
+  version: number;
+  masterExcelPath: string | null;
+  exists: boolean;
+  lastFileModified: string | null;
+  lastSyncedAt: string | null;
+  lastTrigger: "startup" | "watch" | "manual" | null;
+  lastError: string | null;
+  lastSummary: LiveSyncSummary | null;
+}
+
 export interface SyncStatusResponse {
   masterExcelPath: string | null;
   exists: boolean;
   lastModified: string | null;
+  autoSyncEnabled?: boolean;
+  watching?: boolean;
+  syncing?: boolean;
+  version?: number;
+  lastSyncedAt?: string | null;
+  lastTrigger?: "startup" | "watch" | "manual" | null;
+  lastError?: string | null;
   counts: {
     regions: number;
     territories: number;

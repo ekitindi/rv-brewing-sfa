@@ -24,6 +24,13 @@ const parsedRefreshDays = process.env.JWT_REFRESH_EXPIRES_DAYS
   ? parseInt(process.env.JWT_REFRESH_EXPIRES_DAYS, 10)
   : 30;
 
+const parsedDebounceMs = process.env.MASTER_EXCEL_WATCH_DEBOUNCE_MS
+  ? parseInt(process.env.MASTER_EXCEL_WATCH_DEBOUNCE_MS, 10)
+  : 1200;
+const parsedPollMs = process.env.MASTER_EXCEL_WATCH_POLL_MS
+  ? parseInt(process.env.MASTER_EXCEL_WATCH_POLL_MS, 10)
+  : 3000;
+
 export const env = {
   NODE_ENV,
   PORT: process.env.PORT ? parseInt(process.env.PORT, 10) : 4000,
@@ -36,6 +43,11 @@ export const env = {
     reportScriptPath: process.env.REPORT_SCRIPT_PATH || "",
     reportOutputDir: process.env.REPORT_OUTPUT_DIR || "",
     pythonBin: process.env.PYTHON_BIN || "python3",
+    watchExcel: process.env.MASTER_EXCEL_WATCH !== "false",
+    watchDebounceMs:
+      Number.isFinite(parsedDebounceMs) && parsedDebounceMs >= 200 ? parsedDebounceMs : 1200,
+    watchPollMs:
+      Number.isFinite(parsedPollMs) && parsedPollMs >= 1000 ? parsedPollMs : 3000,
   },
   odoo: {
     enabled: process.env.ODOO_ENABLED === "true",

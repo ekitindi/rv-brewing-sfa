@@ -13,6 +13,7 @@ import PerformanceKpiStrip, {
   buildStripFromRepDetail,
 } from "../components/PerformanceKpiStrip";
 import { useAuth } from "../context/AuthContext";
+import { useSync } from "../context/SyncContext";
 import { apiFetch } from "../lib/api";
 import type { RepDetailResponse } from "../types/sfa";
 
@@ -28,13 +29,14 @@ function fmtPct(val: number | null): string {
 export default function RepDetailPage({ year, month }: PeriodProps) {
   const { repId } = useParams<{ repId: string }>();
   const { user } = useAuth();
+  const { dataVersion } = useSync();
   const [data, setData] = useState<RepDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!repId) return;
-    setLoading(true);
+    setLoading((prev) => prev || !data);
     setError(null);
     apiFetch<RepDetailResponse>(`/reports/rep-detail/${repId}?year=${year}&month=${month}`)
       .then((res) => setData(res))
@@ -42,7 +44,8 @@ export default function RepDetailPage({ year, month }: PeriodProps) {
         setError(err instanceof Error ? err.message : "Failed to load rep details")
       )
       .finally(() => setLoading(false));
-  }, [repId, year, month]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [repId, year, month, dataVersion]);
 
   if (loading) return <div className="text-sm text-slate-600">Loading rep details...</div>;
   if (error || !data) {

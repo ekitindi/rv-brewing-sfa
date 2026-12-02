@@ -87,6 +87,17 @@ function slugifyName(name: string): string {
     .replace(/^-|-$/g, "");
 }
 
+async function runInChunks<T>(
+  items: T[],
+  chunkSize: number,
+  worker: (item: T) => Promise<void>
+): Promise<void> {
+  for (let i = 0; i < items.length; i += chunkSize) {
+    const chunk = items.slice(i, i + chunkSize);
+    await Promise.all(chunk.map(worker));
+  }
+}
+
 export async function importMasterPayload(
   payload: MasterImportPayload
 ): Promise<MasterImportSummary> {
@@ -362,7 +373,7 @@ export async function importMasterPayload(
     }
   }
 
-  for (const item of skuAgg.values()) {
+  await runInChunks(Array.from(skuAgg.values()), 15, async (item) => {
     await prisma.skuMonthlyVolume.upsert({
       where: {
         repId_skuId_year_month: {
@@ -380,7 +391,7 @@ export async function importMasterPayload(
       create: item,
     });
     skuVolumesImported++;
-  }
+  });
 
   // 3. Dealer_Data -> Outlet (distributor) + DealerMonthlyPerformance
   const dealerAgg = new Map<
@@ -443,7 +454,7 @@ export async function importMasterPayload(
     }
   }
 
-  for (const item of dealerAgg.values()) {
+  await runInChunks(Array.from(dealerAgg.values()), 15, async (item) => {
     await prisma.dealerMonthlyPerformance.upsert({
       where: {
         distributorId_year_month: {
@@ -462,7 +473,7 @@ export async function importMasterPayload(
       create: item,
     });
     dealerPerformancesImported++;
-  }
+  });
 
   // 4. Distributor_Collections -> DistributorCollectionMonthly + Target collection totals
   const colAgg = new Map<
@@ -548,7 +559,7 @@ export async function importMasterPayload(
     }
   }
 
-  for (const item of colAgg.values()) {
+  await runInChunks(Array.from(colAgg.values()), 15, async (item) => {
     await prisma.distributorCollectionMonthly.upsert({
       where: {
         distributorId_year_month: {
@@ -567,10 +578,10 @@ export async function importMasterPayload(
       create: item,
     });
     collectionsImported++;
-  }
+  });
 
   // Roll up KES billed & collected onto Target rows so achievement & collection rates align.
-  for (const r of repColTotals.values()) {
+  await runInChunks(Array.from(repColTotals.values()), 15, async (r) => {
     await prisma.target.upsert({
       where: {
         repId_year_month: {
@@ -595,7 +606,7 @@ export async function importMasterPayload(
         collectionActual: r.collectionsReceived,
       },
     });
-  }
+  });
 
   // 5. Weekly_Sales -> WeeklySales
   for (const row of payload.weeklySalesData ?? []) {

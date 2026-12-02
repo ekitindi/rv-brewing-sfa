@@ -16,6 +16,7 @@ import PerformanceKpiStrip, {
 } from "../components/PerformanceKpiStrip";
 import RegionalComparisonTable from "../components/RegionalComparisonTable";
 import { useAuth } from "../context/AuthContext";
+import { useSync } from "../context/SyncContext";
 import { apiFetch } from "../lib/api";
 import type {
   AchievementResponse,
@@ -33,6 +34,7 @@ function fmtPct(val: number | null): string {
 
 export default function ManagerDashboard({ year, month }: PeriodProps) {
   const { user } = useAuth();
+  const { dataVersion } = useSync();
   const [achievement, setAchievement] = useState<AchievementResponse | null>(null);
   const [regionalComp, setRegionalComp] = useState<RegionalComparisonResponse | null>(null);
   const [selectedRegion, setSelectedRegion] = useState<string | null>(null);
@@ -44,7 +46,7 @@ export default function ManagerDashboard({ year, month }: PeriodProps) {
   const userRegionName = user?.region?.name ?? null;
 
   useEffect(() => {
-    setLoading(true);
+    setLoading((prev) => prev || !regionalComp);
     setError(null);
     const qs = `?year=${year}&month=${month}`;
     Promise.all([
@@ -59,7 +61,8 @@ export default function ManagerDashboard({ year, month }: PeriodProps) {
         setError(err instanceof Error ? err.message : "Failed to load manager data")
       )
       .finally(() => setLoading(false));
-  }, [year, month]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [year, month, dataVersion]);
 
   if (loading) return <div className="text-sm text-slate-600">Loading manager dashboard...</div>;
   if (error) {

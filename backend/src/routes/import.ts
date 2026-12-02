@@ -1,16 +1,15 @@
-import { execFile } from "child_process";
-import fs from "fs";
-import path from "path";
-import { promisify } from "util";
 import { Router } from "express";
 import { z } from "zod";
-import { env } from "../config/env";
-import { importMasterPayload, MasterImportPayload } from "../lib/masterImport";
+import {
+  ExcelLiveSyncStatus,
+  excelSyncEvents,
+  getExcelSyncStatus,
+  syncMasterExcelNow,
+} from "../lib/excelWatcher";
+import { importMasterPayload } from "../lib/masterImport";
 import { prisma } from "../lib/prisma";
 import { requireAuth, requireRole } from "../middleware/auth";
-import { asyncHandler, HttpError } from "../middleware/errorHandler";
-
-const execFileAsync = promisify(execFile);
+import { asyncHandler } from "../middleware/errorHandler";
 
 export const importRouter = Router();
 importRouter.use(requireAuth);
@@ -25,24 +24,48 @@ const legacyImportSchema = z.object({
   weeklySalesData: z.array(legacyRowSchema).optional().default([]),
 });
 
-function resolveSyncScriptPath(): string {
-  const candidates = [
-    path.resolve(process.cwd(), "../scripts/sync_master_excel.py"),
-    path.resolve(process.cwd(), "scripts/sync_master_excel.py"),
-  ];
-  for (const p of candidates) {
-    if (fs.existsSync(p)) return p;
+// Live auto-sync status accessible to all authenticated dashboard roles.
+importRouter.get("/live-status", (_req, res) => {
+  return res.json(getExcelSyncStatus());
+});
+
+// Server-Sent Events stream pushing real-time Excel sync updates to all open dashboards.
+importRouter.get("/events", (req, res) => {
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Connection", "keep-alive");
+  res.setHeader("X-Accel-Buffering", "no");
+  if (typeof res.flushHeaders === "function") {
+    res.flushHeaders();
   }
-  return candidates[0];
-}
+
+  const sendStatus = (status: ExcelLiveSyncStatus) => {
+    res.write(`event: status\ndata: ${JSON.stringify(status)}\n\n`);
+  };
+
+  sendStatus(getExcelSyncStatus());
+
+  const onStatus = (status: ExcelLiveSyncStatus) => {
+    sendStatus(status);
+  };
+  excelSyncEvents.on("status", onStatus);
+
+  const keepalive = setInterval(() => {
+    res.write(": keepalive\n\n");
+  }, 25_000);
+
+  req.on("close", () => {
+    clearInterval(keepalive);
+    excelSyncEvents.off("status", onStatus);
+    res.end();
+  });
+});
 
 importRouter.get(
   "/sync-status",
   requireRole("admin", "national_manager"),
   asyncHandler(async (_req, res) => {
-    const excelPath = env.reports.masterExcelPath;
-    const exists = Boolean(excelPath && fs.existsSync(excelPath));
-    const stat = exists ? fs.statSync(excelPath) : null;
+    const live = getExcelSyncStatus();
 
     const [
       regions,
@@ -69,9 +92,16 @@ importRouter.get(
     ]);
 
     return res.json({
-      masterExcelPath: excelPath || null,
-      exists,
-      lastModified: stat ? stat.mtime.toISOString() : null,
+      masterExcelPath: live.masterExcelPath,
+      exists: live.exists,
+      lastModified: live.lastFileModified,
+      autoSyncEnabled: live.autoSyncEnabled,
+      watching: live.watching,
+      syncing: live.syncing,
+      version: live.version,
+      lastSyncedAt: live.lastSyncedAt,
+      lastTrigger: live.lastTrigger,
+      lastError: live.lastError,
       counts: {
         regions,
         territories,
@@ -92,33 +122,8 @@ importRouter.post(
   "/sync-master-excel",
   requireRole("admin", "national_manager"),
   asyncHandler(async (_req, res) => {
-    const excelPath = env.reports.masterExcelPath;
-    if (!excelPath || !fs.existsSync(excelPath)) {
-      throw new HttpError(
-        503,
-        `Master Excel file not found at configured MASTER_EXCEL_PATH (${excelPath || "unset"})`
-      );
-    }
-
-    const scriptPath = resolveSyncScriptPath();
-    if (!fs.existsSync(scriptPath)) {
-      throw new HttpError(500, `Sync script not found: ${scriptPath}`);
-    }
-
-    const { stdout } = await execFileAsync(
-      env.reports.pythonBin,
-      [scriptPath, "--file", excelPath, "--json-stdout"],
-      { maxBuffer: 50 * 1024 * 1024, timeout: 60_000 }
-    );
-
-    const parsed = JSON.parse(stdout) as MasterImportPayload;
-    const result = await importMasterPayload(parsed);
-
-    return res.status(200).json({
-      syncedAt: new Date().toISOString(),
-      sourceFile: excelPath,
-      ...result,
-    });
+    const result = await syncMasterExcelNow("manual", { force: true });
+    return res.status(200).json(result);
   })
 );
 
