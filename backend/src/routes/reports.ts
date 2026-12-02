@@ -126,6 +126,17 @@ function resolveReportRunnerPath(): string {
   return candidates[0];
 }
 
+function resolveDefaultReportScriptPath(): string {
+  const candidates = [
+    path.resolve(process.cwd(), "../scripts/monthly_report_generator.py"),
+    path.resolve(process.cwd(), "scripts/monthly_report_generator.py"),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return "";
+}
+
 // Available reporting periods discovered from Target records.
 reportsRouter.get(
   "/periods",
@@ -1012,11 +1023,12 @@ reportsRouter.get(
     const year = query.year ?? now.getUTCFullYear();
     const month = query.month ?? now.getUTCMonth() + 1;
 
-    const { reportScriptPath, masterExcelPath, reportOutputDir, pythonBin } = env.reports;
+    const { masterExcelPath, reportOutputDir, pythonBin } = env.reports;
+    const reportScriptPath = env.reports.reportScriptPath || resolveDefaultReportScriptPath();
     if (!reportScriptPath || !masterExcelPath || !reportOutputDir) {
       throw new HttpError(
         503,
-        "Report export is not configured (set REPORT_SCRIPT_PATH, MASTER_EXCEL_PATH, and REPORT_OUTPUT_DIR)"
+        "Report export is not configured (set MASTER_EXCEL_PATH and REPORT_OUTPUT_DIR, and optionally REPORT_SCRIPT_PATH)"
       );
     }
 

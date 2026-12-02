@@ -14,8 +14,9 @@ Guidance and operating rules for AI coding agents and developers working in `rv-
    ```
    If Python scripts under `scripts/` were modified, also run:
    ```bash
-   python3 -m py_compile scripts/import_legacy_excel.py
+   python3 -m py_compile scripts/import_legacy_excel.py scripts/sync_master_excel.py scripts/run_monthly_report.py scripts/monthly_report_generator.py
    ```
+   *(The working monthly report generator script is `scripts/monthly_report_generator.py`.)*
 
 2. **Restart Dev Servers After Every Fix or Phase:**
    After completing any fix or phase, restart both the backend (`rv-brewing-sfa-backend` in `backend/`, port `4001`) and frontend (`rv-brewing-sfa-web-dashboard` in `web-dashboard/`, port `5173`) dev servers when local database/runtime dependencies are ready, and confirm both are running and reachable for user testing:
