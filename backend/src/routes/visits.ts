@@ -41,18 +41,78 @@ const createVisitSchema = z.object({
   gpsLat: z.number().min(-90).max(90).optional(),
   gpsLng: z.number().min(-180).max(180).optional(),
   generalComments: z.string().optional(),
+  externalId: z.string().trim().min(1).optional(),
+  deviceId: z.string().trim().min(1).optional(),
   competitorObservations: z.array(competitorObsSchema).default([]),
   shareOfShelf: shareOfShelfSchema.optional(),
   deliveries: z.array(deliverySchema).default([]),
 });
 
+type NumericLike = Prisma.Decimal | number | string | null | undefined;
+
+function toNumOrNull(val: NumericLike): number | null {
+  return val !== null && val !== undefined ? Number(val) : null;
+}
+
+export function formatVisit<
+  T extends {
+    gpsLat?: NumericLike;
+    gpsLng?: NumericLike;
+    competitorObs?: Array<{ priceObserved?: NumericLike }>;
+    deliveries?: Array<{
+      boxesDelivered: Prisma.Decimal | number | string;
+      unitValue: Prisma.Decimal | number | string;
+      lineTotal: Prisma.Decimal | number | string;
+    }>;
+  },
+>(visit: T) {
+  return {
+    ...visit,
+    ...(visit.gpsLat !== undefined ? { gpsLat: toNumOrNull(visit.gpsLat) } : {}),
+    ...(visit.gpsLng !== undefined ? { gpsLng: toNumOrNull(visit.gpsLng) } : {}),
+    ...(visit.competitorObs
+      ? {
+          competitorObs: visit.competitorObs.map((c) => ({
+            ...c,
+            priceObserved: toNumOrNull(c.priceObserved),
+          })),
+        }
+      : {}),
+    ...(visit.deliveries
+      ? {
+          deliveries: visit.deliveries.map((d) => ({
+            ...d,
+            boxesDelivered: Number(d.boxesDelivered),
+            unitValue: Number(d.unitValue),
+            lineTotal: Number(d.lineTotal),
+          })),
+        }
+      : {}),
+  };
+}
+
 // Create a visit with nested competitor observations, share-of-shelf, and deliveries
 // in one call — mirrors the single-screen capture flow in the mobile app so the whole
-// visit syncs as one atomic unit.
+// visit syncs as one atomic unit (with optional externalId idempotency).
 visitsRouter.post(
   "/",
   asyncHandler(async (req: AuthedRequest, res) => {
     const data = createVisitSchema.parse(req.body);
+    const deviceId = data.deviceId ?? req.header("x-device-id") ?? undefined;
+
+    if (data.externalId) {
+      const existing = await prisma.visit.findUnique({
+        where: { externalId: data.externalId },
+        include: { competitorObs: true, shareOfShelf: true, deliveries: true },
+      });
+      if (existing) {
+        return res.status(200).json({
+          ...formatVisit(existing),
+          deduplicated: true,
+        });
+      }
+    }
+
     const visitTime = data.visitDatetime ? new Date(data.visitDatetime) : new Date();
 
     let deliveryCreates: Array<{
@@ -100,6 +160,7 @@ visitsRouter.post(
         gpsLat: data.gpsLat,
         gpsLng: data.gpsLng,
         generalComments: data.generalComments,
+        ...(data.externalId ? { externalId: data.externalId } : {}),
         competitorObs: { create: data.competitorObservations },
         shareOfShelf: data.shareOfShelf ? { create: data.shareOfShelf } : undefined,
         deliveries: { create: deliveryCreates },
@@ -107,7 +168,19 @@ visitsRouter.post(
       include: { competitorObs: true, shareOfShelf: true, deliveries: true },
     });
 
-    return res.status(201).json(visit);
+    if (deviceId) {
+      await prisma.syncLog.create({
+        data: {
+          deviceId,
+          userId: req.user!.id,
+          entityType: "Visit",
+          entityId: visit.id,
+          status: "synced",
+        },
+      });
+    }
+
+    return res.status(201).json(formatVisit(visit));
   })
 );
 
@@ -147,7 +220,7 @@ visitsRouter.get(
       take: query.limit,
       include: { outlet: true, deliveries: true },
     });
-    return res.json(visits);
+    return res.json(visits.map(formatVisit));
   })
 );
 
@@ -180,6 +253,6 @@ visitsRouter.get(
       throw new HttpError(403, "Insufficient permissions");
     }
 
-    return res.json(visit);
+    return res.json(formatVisit(visit));
   })
 );

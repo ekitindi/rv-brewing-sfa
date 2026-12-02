@@ -35,6 +35,8 @@ const createCollectionSchema = z.object({
   collectionDatetime: z.string().datetime().optional(),
   referenceNumber: z.string().trim().optional(),
   notes: z.string().trim().optional(),
+  externalId: z.string().trim().min(1).optional(),
+  deviceId: z.string().trim().min(1).optional(),
 });
 
 function buildCollectionScopeWhere(
@@ -94,6 +96,21 @@ collectionsRouter.post(
   "/",
   asyncHandler(async (req: AuthedRequest, res) => {
     const data = createCollectionSchema.parse(req.body);
+    const deviceId = data.deviceId ?? req.header("x-device-id") ?? undefined;
+
+    if (data.externalId) {
+      const existing = await prisma.collection.findUnique({
+        where: { externalId: data.externalId },
+      });
+      if (existing) {
+        return res.status(200).json({
+          ...existing,
+          amount: Number(existing.amount),
+          deduplicated: true,
+        });
+      }
+    }
+
     const collection = await prisma.collection.create({
       data: {
         outletId: data.outletId,
@@ -107,8 +124,22 @@ collectionsRouter.post(
           : new Date(),
         referenceNumber: data.referenceNumber,
         notes: data.notes,
+        ...(data.externalId ? { externalId: data.externalId } : {}),
       },
     });
+
+    if (deviceId) {
+      await prisma.syncLog.create({
+        data: {
+          deviceId,
+          userId: req.user!.id,
+          entityType: "Collection",
+          entityId: collection.id,
+          status: "synced",
+        },
+      });
+    }
+
     return res.status(201).json({
       ...collection,
       amount: Number(collection.amount),

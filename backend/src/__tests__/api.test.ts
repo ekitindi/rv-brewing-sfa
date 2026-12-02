@@ -63,6 +63,11 @@ jest.mock("../lib/prisma", () => ({
     },
     collection: {
       findMany: jest.fn().mockResolvedValue([]),
+      findUnique: jest.fn(),
+      create: jest.fn(),
+    },
+    syncLog: {
+      findMany: jest.fn().mockResolvedValue([]),
       create: jest.fn(),
     },
     target: {
@@ -108,6 +113,7 @@ const mockPrisma = prisma as unknown as {
   visit: Record<string, jest.Mock>;
   deliverySKU: Record<string, jest.Mock>;
   collection: Record<string, jest.Mock>;
+  syncLog: Record<string, jest.Mock>;
   target: Record<string, jest.Mock>;
   skuMonthlyVolume: Record<string, jest.Mock>;
   dealerMonthlyPerformance: Record<string, jest.Mock>;
@@ -913,6 +919,236 @@ describe("Phase 1 API endpoints", () => {
           weeklySales: 0,
         },
       });
+    });
+  });
+
+  describe("Mobile Offline Sync (/outlets, /visits, /collections, /sync)", () => {
+    it("deduplicates outlets by externalId and flags update conflicts", async () => {
+      const repToken = makeToken({
+        id: REP_ID,
+        role: "rep",
+        territoryId: TERRITORY_ID,
+      });
+
+      mockPrisma.outlet.findUnique.mockResolvedValueOnce({
+        id: OUTLET_ID,
+        externalId: "local-outlet-1",
+        name: "Existing Bar",
+        latitude: "-1.29",
+        longitude: "36.82",
+        creditLimit: null,
+        territoryId: TERRITORY_ID,
+      });
+
+      const dupRes = await request(app)
+        .post("/outlets")
+        .set("Authorization", `Bearer ${repToken}`)
+        .set("X-Device-Id", "android-123")
+        .send({
+          name: "Existing Bar",
+          externalId: "local-outlet-1",
+        });
+
+      expect(dupRes.status).toBe(200);
+      expect(dupRes.body.deduplicated).toBe(true);
+      expect(dupRes.body.latitude).toBe(-1.29);
+      expect(mockPrisma.outlet.create).not.toHaveBeenCalled();
+
+      const serverTime = new Date("2026-12-02T12:00:00.000Z");
+      const staleExpected = "2026-12-02T11:00:00.000Z";
+
+      mockPrisma.outlet.findUnique.mockResolvedValueOnce({
+        id: OUTLET_ID,
+        name: "Old Name",
+        assignedRepId: REP_ID,
+        territoryId: TERRITORY_ID,
+        territory: { id: TERRITORY_ID, regionId: REGION_A_ID },
+        updatedAt: serverTime,
+      });
+      mockPrisma.outlet.update.mockResolvedValueOnce({
+        id: OUTLET_ID,
+        name: "Updated Offline",
+        latitude: null,
+        longitude: null,
+        creditLimit: null,
+        assignedRepId: REP_ID,
+        territoryId: TERRITORY_ID,
+        updatedAt: new Date("2026-12-02T12:05:00.000Z"),
+      });
+      mockPrisma.syncLog.create.mockResolvedValueOnce({ id: "log-1" });
+
+      const conflictRes = await request(app)
+        .patch(`/outlets/${OUTLET_ID}`)
+        .set("Authorization", `Bearer ${repToken}`)
+        .set("X-Device-Id", "android-123")
+        .send({
+          name: "Updated Offline",
+          expectedUpdatedAt: staleExpected,
+        });
+
+      expect(conflictRes.status).toBe(200);
+      expect(conflictRes.body.conflict).toBe(true);
+      expect(mockPrisma.syncLog.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            deviceId: "android-123",
+            entityType: "Outlet",
+            entityId: OUTLET_ID,
+            status: "conflict",
+          }),
+        })
+      );
+    });
+
+    it("deduplicates visits and collections by externalId", async () => {
+      const repToken = makeToken({ id: REP_ID, role: "rep" });
+
+      mockPrisma.visit.findUnique.mockResolvedValueOnce({
+        id: "visit-existing-1",
+        externalId: "v-ext-1",
+        outletId: OUTLET_ID,
+        repId: REP_ID,
+        gpsLat: "-1.28",
+        gpsLng: "36.81",
+        competitorObs: [],
+        shareOfShelf: null,
+        deliveries: [],
+      });
+
+      const visitDup = await request(app)
+        .post("/visits")
+        .set("Authorization", `Bearer ${repToken}`)
+        .send({ outletId: OUTLET_ID, externalId: "v-ext-1" });
+
+      expect(visitDup.status).toBe(200);
+      expect(visitDup.body.deduplicated).toBe(true);
+      expect(visitDup.body.gpsLat).toBe(-1.28);
+
+      mockPrisma.collection.findUnique.mockResolvedValueOnce({
+        id: "col-existing-1",
+        externalId: "c-ext-1",
+        amount: "15000.00",
+        paymentMethod: "mpesa",
+      });
+
+      const colDup = await request(app)
+        .post("/collections")
+        .set("Authorization", `Bearer ${repToken}`)
+        .send({
+          outletId: OUTLET_ID,
+          amount: 15000,
+          paymentMethod: "mpesa",
+          externalId: "c-ext-1",
+        });
+
+      expect(colDup.status).toBe(200);
+      expect(colDup.body.deduplicated).toBe(true);
+      expect(colDup.body.amount).toBe(15000);
+    });
+
+    it("returns offline bootstrap bundle and enforces role-scoped sync logs", async () => {
+      const repToken = makeToken({
+        id: REP_ID,
+        role: "rep",
+        regionId: REGION_A_ID,
+        territoryId: TERRITORY_ID,
+      });
+
+      mockPrisma.user.findUnique.mockResolvedValueOnce({
+        id: REP_ID,
+        name: "Florence Ngishu",
+        phone: "0700000010",
+        email: null,
+        role: "rep",
+        regionId: REGION_A_ID,
+        territoryId: TERRITORY_ID,
+        active: true,
+        region: { id: REGION_A_ID, name: "Central" },
+        territory: { id: TERRITORY_ID, name: "Nyeri", regionId: REGION_A_ID },
+      });
+      mockPrisma.region.findMany.mockResolvedValueOnce([
+        {
+          id: REGION_A_ID,
+          name: "Central",
+          territories: [{ id: TERRITORY_ID, name: "Nyeri", regionId: REGION_A_ID }],
+        },
+      ]);
+      mockPrisma.sKU.findMany.mockResolvedValueOnce([
+        { id: SKU_ID, name: "STAR ICE #1", unitPrice: "1200.00", active: true },
+      ]);
+      mockPrisma.target.findMany
+        .mockResolvedValueOnce([{ year: 2026, month: 11 }]) // latest period
+        .mockResolvedValueOnce([
+          {
+            repId: REP_ID,
+            year: 2026,
+            month: 11,
+            salesTarget: 5000,
+            salesActual: 4500,
+            collectionTarget: 200000,
+            collectionActual: 180000,
+          },
+        ]) // repTargets
+        .mockResolvedValueOnce([
+          { repId: REP_ID, salesTarget: 5000, salesActual: 4500 },
+        ]); // allRepMtdTargets
+      mockPrisma.outlet.findMany.mockResolvedValueOnce([
+        {
+          id: OUTLET_ID,
+          name: "Susan Karatina",
+          latitude: "-0.42",
+          longitude: "37.13",
+          creditLimit: null,
+          territoryId: TERRITORY_ID,
+        },
+      ]);
+      mockPrisma.visit.findMany.mockResolvedValueOnce([]);
+      mockPrisma.collection.findMany
+        .mockResolvedValueOnce([]) // recentCollections
+        .mockResolvedValueOnce([]); // qtdLiveCollections
+      mockPrisma.distributorCollectionMonthly.findMany.mockResolvedValueOnce([
+        {
+          repId: REP_ID,
+          year: 2026,
+          month: 11,
+          salesBilled: 200000,
+          collectionsReceived: 180000,
+        },
+      ]);
+
+      const bootRes = await request(app)
+        .get("/sync/bootstrap")
+        .set("Authorization", `Bearer ${repToken}`);
+
+      expect(bootRes.status).toBe(200);
+      expect(bootRes.body.latestPeriod).toEqual({
+        year: 2026,
+        month: 11,
+        quarter: "Q4",
+      });
+      expect(bootRes.body.user.passwordHash).toBeUndefined();
+      expect(bootRes.body.skus[0].unitPrice).toBe(1200);
+      expect(bootRes.body.outlets[0].latitude).toBe(-0.42);
+      expect(bootRes.body.performance.mtd.salesActual).toBe(4500);
+      expect(bootRes.body.performance.peerRank).toBe(1);
+
+      mockPrisma.syncLog.findMany.mockResolvedValueOnce([
+        { id: "log-1", deviceId: "android-123", userId: REP_ID, status: "synced" },
+      ]);
+
+      const logsRes = await request(app)
+        .get("/sync/logs?status=synced")
+        .set("Authorization", `Bearer ${repToken}`);
+
+      expect(logsRes.status).toBe(200);
+      expect(mockPrisma.syncLog.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            userId: REP_ID,
+            status: "synced",
+          }),
+        })
+      );
     });
   });
 });

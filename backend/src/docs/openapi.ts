@@ -488,5 +488,28 @@ export const openApiSpec = {
         responses: { "201": { description: "Import summary counts" } },
       },
     },
+    "/sync/bootstrap": {
+      get: {
+        tags: ["Mobile Sync"],
+        summary: "Download offline bundle (profile, regions, outlets, SKUs, rep KPIs, recent visits/collections)",
+        responses: { "200": { description: "Mobile offline bootstrap payload" } },
+      },
+    },
+    "/sync/logs": {
+      get: {
+        tags: ["Mobile Sync"],
+        summary: "List role-scoped mobile device sync logs (with status filter for conflicts/failures)",
+        parameters: [
+          { name: "status", in: "query", schema: { type: "string", enum: ["pending", "synced", "conflict", "failed"] } },
+          { name: "limit", in: "query", schema: { type: "integer", default: 50 } },
+        ],
+        responses: { "200": { description: "Array of SyncLog rows" } },
+      },
+      post: {
+        tags: ["Mobile Sync"],
+        summary: "Record a mobile device sync log entry",
+        responses: { "201": { description: "Created SyncLog row" } },
+      },
+    },
   },
 } as const;

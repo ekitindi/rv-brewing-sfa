@@ -1,7 +1,38 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
-void main() {
-  runApp(const RvBrewingSfaApp());
+import 'screens/home_shell.dart';
+import 'screens/login_screen.dart';
+import 'services/auth_service.dart';
+import 'services/local_database.dart';
+import 'services/location_service.dart';
+import 'services/sync_service.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  final db = LocalDatabase();
+  final auth = AuthService(db: db);
+  await auth.initialize();
+
+  final sync = SyncService(
+    db: db,
+    apiClient: auth.apiClient,
+    onUserProfileUpdated: auth.updateCachedProfile,
+  );
+  await sync.initialize();
+
+  runApp(
+    MultiProvider(
+      providers: [
+        Provider<LocalDatabase>.value(value: db),
+        Provider<LocationService>(create: (_) => LocationService()),
+        ChangeNotifierProvider<AuthService>.value(value: auth),
+        ChangeNotifierProvider<SyncService>.value(value: sync),
+      ],
+      child: const RvBrewingSfaApp(),
+    ),
+  );
 }
 
 class RvBrewingSfaApp extends StatelessWidget {
@@ -11,30 +42,27 @@ class RvBrewingSfaApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'RV Brewing SFA',
-      theme: ThemeData(colorSchemeSeed: Colors.amber, useMaterial3: true),
-      home: const PlaceholderHome(),
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        colorSchemeSeed: Colors.amber,
+        useMaterial3: true,
+      ),
+      home: const _AuthGate(),
     );
   }
 }
 
-// Placeholder — replace with LoginScreen once auth (Phase 3 item 2) is built.
-class PlaceholderHome extends StatelessWidget {
-  const PlaceholderHome({super.key});
+class _AuthGate extends StatelessWidget {
+  const _AuthGate();
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('RV Brewing SFA')),
-      body: const Center(
-        child: Padding(
-          padding: EdgeInsets.all(24),
-          child: Text(
-            'Scaffold ready. Next: build LoginScreen, OutletListScreen, '
-            'and VisitCaptureScreen — see docs/PROJECT_PLAN.md Phase 3.',
-            textAlign: TextAlign.center,
-          ),
-        ),
-      ),
-    );
+    final auth = context.watch<AuthService>();
+    if (auth.initializing) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
+    return auth.isAuthenticated ? const HomeShell() : const LoginScreen();
   }
 }

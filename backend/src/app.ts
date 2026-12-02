@@ -12,6 +12,7 @@ import { collectionsRouter } from "./routes/collections";
 import { targetsRouter } from "./routes/targets";
 import { reportsRouter } from "./routes/reports";
 import { importRouter } from "./routes/import";
+import { syncRouter } from "./routes/sync";
 import { errorHandler } from "./middleware/errorHandler";
 
 export function createApp() {
@@ -38,6 +39,7 @@ export function createApp() {
   app.use("/targets", targetsRouter);
   app.use("/reports", reportsRouter);
   app.use("/import", importRouter);
+  app.use("/sync", syncRouter);
 
   app.use(errorHandler);
   return app;

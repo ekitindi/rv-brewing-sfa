@@ -147,27 +147,25 @@ See [`docs/TESTING_AND_TRACKING.md`](TESTING_AND_TRACKING.md) for how to track p
    - `rep`: own territory details (`/rep`) + company-wide peer comparison leaderboard (`/reports/rep-leaderboard`).
 
 ### Phase 3 — Mobile App (4–6 weeks, the largest phase)
-1. Scaffold Flutter project (`mobile-app/`), set up local SQLite schema (`drift`)
-   mirroring the subset of entities reps need offline (Outlet, Visit, SKU, pending
-   sync queue).
-2. Auth screen (login, stores JWT securely via `flutter_secure_storage`).
-3. **Outlet management**: list assigned outlets, add new outlet (name, contact, photo,
-   GPS captured via device location), edit outlet details.
-4. **Visit capture flow**: check-in (GPS-stamped), competitor product entry, share-of-
-   shelf entry (simple facings counter or photo), general comments, all saved to local
+1. [x] Scaffold Flutter project (`mobile-app/`), set up local SQLite schema (`drift`)
+   mirroring the subset of entities reps need offline (Outlet, Visit, Collection, SKU,
+   conflicts, cached performance, pending sync queue).
+2. [x] Auth screen (login, stores JWT & refresh token securely via `flutter_secure_storage`, supports offline cached session).
+3. [x] **Outlet management**: list/search assigned outlets, add new outlet (name, contact, photo,
+   GPS captured via device location), edit outlet details (`Outlets` offline-first CRUD).
+4. [x] **Visit capture flow**: check-in (GPS-stamped), competitor product entry, share-of-
+   shelf entry (facings counter + % + shelf photo), general comments, all saved to local
    SQLite immediately.
-5. **Delivery & collections capture**: SKU picker with boxes delivered/value, payment
-   collection entry with method and reference number.
-6. **Background sync engine**: queue of unsynced records, retries with backoff,
-   conflict handling (last-write-wins is fine at this scale, but flag conflicts for
-   review rather than silently overwriting), visible sync-status indicator so reps
-   know what's pending.
-7. **Rep's own performance view** inside the app (read from cached last-synced data,
-   so it works offline too) — MTD/QTD target vs actual, so reps get feedback without
-   needing the web dashboard.
-8. Field testing with 2–3 real reps in actual low-connectivity territories before
+5. [x] **Delivery & collections capture**: SKU picker with boxes delivered & estimated value, payment
+   collection entry with method (`cash`, `mpesa`, `cheque`, `bank_transfer`) and reference number.
+6. [x] **Background sync engine**: ordered push-then-pull queue (`SyncService`) with exponential
+   backoff retries, `externalId` idempotency, conflict flagging for review (`SyncConflicts` +
+   backend `SyncLog`), and persistent `SyncStatusBanner` indicator.
+7. [x] **Rep's own performance view** inside the app (`PerformanceScreen` reading from cached
+   `/sync/bootstrap` data so it works offline too) — MTD/QTD/YTD target vs actual & peer rank.
+8. [ ] Field testing with 2–3 real reps in actual low-connectivity territories before
    wider rollout — this is the step most SFA rollouts skip and regret.
-9. Play Store internal testing track → staged rollout to all reps.
+9. [ ] Play Store internal testing track → staged rollout to all reps.
 
 ### Phase 4 — Local AI Insights (2–4 weeks, after Phases 1–3 are stable and have real data)
 1. Deploy **Ollama** on the VPS (or a separate box if the main server is resource-

@@ -1,7 +1,7 @@
 name: rv_brewing_sfa
 description: RV Brewing Sales Force Automation — field rep app (offline-first)
 publish_to: "none"
-version: 0.1.0
+version: 0.1.0+1
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
@@ -9,22 +9,25 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  drift: ^2.19.0                 # local SQLite ORM for offline-first storage
-  sqlite3_flutter_libs: ^0.5.24
-  path_provider: ^2.1.3
+  drift: ^2.22.0                  # local SQLite ORM for offline-first storage
+  sqlite3_flutter_libs: ^0.5.26
+  path_provider: ^2.1.5
   path: ^1.9.0
   http: ^1.2.2
-  flutter_secure_storage: ^9.2.2 # store JWT securely on-device
-  geolocator: ^13.0.1            # GPS capture at check-in / outlet onboarding
-  image_picker: ^1.1.2           # outlet/shelf photos
-  connectivity_plus: ^6.0.5      # detect online/offline for the sync engine
-  provider: ^6.1.2               # simple state management, easy learning curve
+  flutter_secure_storage: ^9.2.2  # store JWT & refresh token securely on-device
+  geolocator: ^13.0.2             # GPS capture at check-in / outlet onboarding
+  image_picker: ^1.1.2            # outlet & share-of-shelf photos
+  connectivity_plus: ^6.1.0       # detect online/offline for the sync engine
+  provider: ^6.1.2                # simple state management
+  uuid: ^4.5.1                    # client-generated externalId UUIDs for idempotency
+  intl: ^0.20.1                   # currency, date, and number formatting
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  drift_dev: ^2.19.0
-  build_runner: ^2.4.11
+  flutter_lints: ^5.0.0
+  drift_dev: ^2.22.0
+  build_runner: ^2.4.13
 
 flutter:
   uses-material-design: true
