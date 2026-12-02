@@ -12,6 +12,10 @@ export interface MasterImportPayload {
   weeklySalesData?: RawMasterRow[];
 }
 
+export interface MasterImportOptions {
+  reconcile?: boolean;
+}
+
 export interface MasterImportSummary {
   regionsCreated: number;
   territoriesCreated: number;
@@ -99,7 +103,8 @@ async function runInChunks<T>(
 }
 
 export async function importMasterPayload(
-  payload: MasterImportPayload
+  payload: MasterImportPayload,
+  options: MasterImportOptions = {}
 ): Promise<MasterImportSummary> {
   const existingRegions = await prisma.region.findMany();
   const regionCache = new Map<string, string>(
@@ -269,6 +274,13 @@ export async function importMasterPayload(
     return created.id;
   }
 
+  const importedTargetKeys = new Set<string>();
+  const syncedTargetPeriods = new Set<string>();
+  const repTargetsFromStep1 = new Map<
+    string,
+    { repId: string; year: number; month: number; hasExplicitCollection: boolean }
+  >();
+
   // 1. Rep_Data -> Region, Territory, Rep, Target
   for (const row of payload.repData) {
     const repName = pickString(row, ["Rep", "Rep_Name", "rep_name", "repName", "Sales_Rep"]);
@@ -276,6 +288,8 @@ export async function importMasterPayload(
     const month = pickNumber(row, ["Month", "month"]);
     if (!repName || !year || !month || month < 1 || month > 12) continue;
 
+    const y = Math.trunc(year);
+    const m = Math.trunc(month);
     const regionId = await ensureRegion(pickString(row, ["Region", "region", "regionName"]));
     const territoryName = pickString(row, ["Territory", "territory", "territoryName"]);
     const territoryId = territoryName ? await ensureTerritory(territoryName, regionId) : null;
@@ -300,8 +314,8 @@ export async function importMasterPayload(
       where: {
         repId_year_month: {
           repId,
-          year: Math.trunc(year),
-          month: Math.trunc(month),
+          year: y,
+          month: m,
         },
       },
       update: {
@@ -316,13 +330,22 @@ export async function importMasterPayload(
         repId,
         regionId,
         territoryId,
-        year: Math.trunc(year),
-        month: Math.trunc(month),
+        year: y,
+        month: m,
         salesTarget,
         salesActual,
         collectionTarget: collectionTarget ?? null,
         collectionActual: collectionActual ?? 0,
       },
+    });
+    const targetKey = `${repId}:${y}:${m}`;
+    importedTargetKeys.add(targetKey);
+    syncedTargetPeriods.add(`${y}:${m}`);
+    repTargetsFromStep1.set(targetKey, {
+      repId,
+      year: y,
+      month: m,
+      hasExplicitCollection: collectionTarget !== undefined || collectionActual !== undefined,
     });
     targetsImported++;
   }
@@ -606,9 +629,12 @@ export async function importMasterPayload(
         collectionActual: r.collectionsReceived,
       },
     });
+    importedTargetKeys.add(`${r.repId}:${r.year}:${r.month}`);
+    syncedTargetPeriods.add(`${r.year}:${r.month}`);
   });
 
   // 5. Weekly_Sales -> WeeklySales
+  const importedWeeklyKeys = new Set<string>();
   for (const row of payload.weeklySalesData ?? []) {
     const repName = pickString(row, ["Rep", "Rep_Name", "rep_name", "repName"]);
     const year = pickNumber(row, ["Year", "year"]);
@@ -618,6 +644,9 @@ export async function importMasterPayload(
       continue;
     }
 
+    const y = Math.trunc(year);
+    const m = Math.trunc(month);
+    const w = Math.trunc(week);
     const regionId = await ensureRegion(pickString(row, ["Region", "region"]));
     const territoryName = pickString(row, ["Territory", "territory"]);
     const territoryId = territoryName ? await ensureTerritory(territoryName, regionId) : null;
@@ -628,9 +657,9 @@ export async function importMasterPayload(
       where: {
         repId_year_month_week: {
           repId,
-          year: Math.trunc(year),
-          month: Math.trunc(month),
-          week: Math.trunc(week),
+          year: y,
+          month: m,
+          week: w,
         },
       },
       update: {
@@ -642,13 +671,179 @@ export async function importMasterPayload(
         repId,
         regionId,
         territoryId,
-        year: Math.trunc(year),
-        month: Math.trunc(month),
-        week: Math.trunc(week),
+        year: y,
+        month: m,
+        week: w,
         sales,
       },
     });
+    importedWeeklyKeys.add(`${repId}:${y}:${m}:${w}`);
     weeklySalesImported++;
+  }
+
+  // 6. Optional reconciliation: prune stale rows removed or re-keyed in Master Excel
+  if (options.reconcile) {
+    let prunedTargets = 0;
+    let resetCollections = 0;
+    let prunedSkus = 0;
+    let prunedDealers = 0;
+    let prunedCollections = 0;
+    let prunedWeekly = 0;
+
+    if (syncedTargetPeriods.size > 0) {
+      const periodFilters = Array.from(syncedTargetPeriods).map((period) => {
+        const [y, m] = period.split(":").map(Number);
+        return { year: y, month: m };
+      });
+      const existingTargets = await prisma.target.findMany({
+        where: { repId: { not: null }, OR: periodFilters },
+        select: {
+          id: true,
+          repId: true,
+          year: true,
+          month: true,
+          collectionTarget: true,
+          collectionActual: true,
+        },
+      });
+
+      const staleTargetIds: string[] = [];
+      const resetTargetIds: string[] = [];
+
+      for (const t of existingTargets) {
+        if (!t.repId) continue;
+        const key = `${t.repId}:${t.year}:${t.month}`;
+        if (!importedTargetKeys.has(key)) {
+          staleTargetIds.push(t.id);
+          continue;
+        }
+        if (payload.collectionsData !== undefined) {
+          const step1 = repTargetsFromStep1.get(key);
+          if (
+            step1 &&
+            !step1.hasExplicitCollection &&
+            !repColTotals.has(key) &&
+            (t.collectionTarget !== null ||
+              (t.collectionActual !== null && Number(t.collectionActual) !== 0))
+          ) {
+            resetTargetIds.push(t.id);
+          }
+        }
+      }
+
+      if (staleTargetIds.length > 0) {
+        const res = await prisma.target.deleteMany({
+          where: { id: { in: staleTargetIds } },
+        });
+        prunedTargets = res.count;
+      }
+
+      if (resetTargetIds.length > 0) {
+        await runInChunks(resetTargetIds, 15, async (id) => {
+          await prisma.target.update({
+            where: { id },
+            data: { collectionTarget: null, collectionActual: 0 },
+          });
+        });
+        resetCollections = resetTargetIds.length;
+      }
+    }
+
+    if (payload.skuData !== undefined) {
+      const existingSkus = await prisma.skuMonthlyVolume.findMany({
+        select: { id: true, repId: true, skuId: true, year: true, month: true },
+      });
+      const staleSkuIds = existingSkus
+        .filter((s) => !s.repId || !skuAgg.has(`${s.repId}:${s.skuId}:${s.year}:${s.month}`))
+        .map((s) => s.id);
+      if (staleSkuIds.length > 0) {
+        const res = await prisma.skuMonthlyVolume.deleteMany({
+          where: { id: { in: staleSkuIds } },
+        });
+        prunedSkus = res.count;
+      }
+    }
+
+    if (payload.dealerData !== undefined) {
+      const existingDealers = await prisma.dealerMonthlyPerformance.findMany({
+        select: { id: true, distributorId: true, year: true, month: true },
+      });
+      const staleDealerIds = existingDealers
+        .filter((d) => !dealerAgg.has(`${d.distributorId}:${d.year}:${d.month}`))
+        .map((d) => d.id);
+      if (staleDealerIds.length > 0) {
+        const res = await prisma.dealerMonthlyPerformance.deleteMany({
+          where: { id: { in: staleDealerIds } },
+        });
+        prunedDealers = res.count;
+      }
+    }
+
+    if (payload.collectionsData !== undefined) {
+      const existingCols = await prisma.distributorCollectionMonthly.findMany({
+        select: { id: true, distributorId: true, year: true, month: true },
+      });
+      const staleColIds = existingCols
+        .filter((c) => !colAgg.has(`${c.distributorId}:${c.year}:${c.month}`))
+        .map((c) => c.id);
+      if (staleColIds.length > 0) {
+        const res = await prisma.distributorCollectionMonthly.deleteMany({
+          where: { id: { in: staleColIds } },
+        });
+        prunedCollections = res.count;
+      }
+    }
+
+    if (payload.weeklySalesData !== undefined) {
+      const existingWeekly = await prisma.weeklySales.findMany({
+        select: { id: true, repId: true, year: true, month: true, week: true },
+      });
+      const staleWeeklyIds = existingWeekly
+        .filter((w) => !importedWeeklyKeys.has(`${w.repId}:${w.year}:${w.month}:${w.week}`))
+        .map((w) => w.id);
+      if (staleWeeklyIds.length > 0) {
+        const res = await prisma.weeklySales.deleteMany({
+          where: { id: { in: staleWeeklyIds } },
+        });
+        prunedWeekly = res.count;
+      }
+    }
+
+    const deletedOrphanReps = await prisma.user.deleteMany({
+      where: {
+        role: "rep",
+        active: false,
+        phone: { startsWith: "legacy-" },
+        targets: { none: {} },
+        skuMonthlyVolumes: { none: {} },
+        dealerPerformances: { none: {} },
+        distributorCollections: { none: {} },
+        weeklySales: { none: {} },
+        outlets: { none: {} },
+        visits: { none: {} },
+        deliveries: { none: {} },
+        collections: { none: {} },
+        syncLogs: { none: {} },
+      },
+    });
+
+    const totalPruned =
+      prunedTargets +
+      resetCollections +
+      prunedSkus +
+      prunedDealers +
+      prunedCollections +
+      prunedWeekly +
+      deletedOrphanReps.count;
+    if (totalPruned > 0) {
+      console.log(
+        `[masterImport] Reconciled stale records: ` +
+          `${prunedTargets} targets, ${resetCollections} target collections reset, ` +
+          `${prunedSkus} SKU rows, ${prunedDealers} dealer rows, ` +
+          `${prunedCollections} collection rows, ${prunedWeekly} weekly rows, ` +
+          `${deletedOrphanReps.count} orphaned legacy reps`
+      );
+    }
   }
 
   return {

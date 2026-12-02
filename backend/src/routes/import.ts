@@ -18,10 +18,11 @@ const legacyRowSchema = z.record(z.string(), z.unknown());
 
 const legacyImportSchema = z.object({
   repData: z.array(legacyRowSchema).min(1, "repData must contain at least one row"),
-  skuData: z.array(legacyRowSchema).optional().default([]),
-  dealerData: z.array(legacyRowSchema).optional().default([]),
-  collectionsData: z.array(legacyRowSchema).optional().default([]),
-  weeklySalesData: z.array(legacyRowSchema).optional().default([]),
+  skuData: z.array(legacyRowSchema).optional(),
+  dealerData: z.array(legacyRowSchema).optional(),
+  collectionsData: z.array(legacyRowSchema).optional(),
+  weeklySalesData: z.array(legacyRowSchema).optional(),
+  reconcile: z.boolean().optional().default(false),
 });
 
 // Live auto-sync status accessible to all authenticated dashboard roles.
@@ -132,8 +133,8 @@ importRouter.post(
   "/legacy-data",
   requireRole("admin", "national_manager"),
   asyncHandler(async (req, res) => {
-    const payload = legacyImportSchema.parse(req.body);
-    const result = await importMasterPayload(payload);
+    const { reconcile, ...importData } = legacyImportSchema.parse(req.body);
+    const result = await importMasterPayload(importData, { reconcile });
     return res.status(201).json(result);
   })
 );

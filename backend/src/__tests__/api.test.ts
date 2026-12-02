@@ -16,6 +16,7 @@ jest.mock("../lib/prisma", () => ({
       create: jest.fn(),
       upsert: jest.fn(),
       update: jest.fn(),
+      deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
     refreshToken: {
       create: jest.fn(),
@@ -78,26 +79,31 @@ jest.mock("../lib/prisma", () => ({
       create: jest.fn(),
       update: jest.fn(),
       delete: jest.fn(),
+      deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
     skuMonthlyVolume: {
       findMany: jest.fn().mockResolvedValue([]),
       count: jest.fn().mockResolvedValue(0),
       upsert: jest.fn(),
+      deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
     dealerMonthlyPerformance: {
       findMany: jest.fn().mockResolvedValue([]),
       count: jest.fn().mockResolvedValue(0),
       upsert: jest.fn(),
+      deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
     distributorCollectionMonthly: {
       findMany: jest.fn().mockResolvedValue([]),
       count: jest.fn().mockResolvedValue(0),
       upsert: jest.fn(),
+      deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
     weeklySales: {
       findMany: jest.fn().mockResolvedValue([]),
       count: jest.fn().mockResolvedValue(0),
       upsert: jest.fn(),
+      deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
   },
 }));
@@ -878,6 +884,113 @@ describe("Phase 1 API endpoints", () => {
         collectionsImported: 0,
         weeklySalesImported: 0,
       });
+      expect(mockPrisma.target.deleteMany).not.toHaveBeenCalled();
+      expect(mockPrisma.skuMonthlyVolume.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it("prunes stale targets, SKU rows, and orphaned legacy reps when reconcile=true", async () => {
+      mockPrisma.region.findMany.mockResolvedValueOnce([{ id: REGION_A_ID, name: "Central" }]);
+      mockPrisma.territory.findMany.mockResolvedValueOnce([
+        { id: TERRITORY_ID, name: "Nyeri/Kirinyaga/Embu", regionId: REGION_A_ID },
+      ]);
+      mockPrisma.user.findMany.mockResolvedValueOnce([
+        {
+          id: REP_ID,
+          name: "Florence Ngishu",
+          regionId: REGION_A_ID,
+          territoryId: TERRITORY_ID,
+        },
+      ]);
+      mockPrisma.sKU.findMany.mockResolvedValueOnce([{ id: SKU_ID, name: "SUPA #2" }]);
+      mockPrisma.outlet.findMany.mockResolvedValueOnce([]);
+
+      mockPrisma.target.upsert.mockResolvedValueOnce({ id: "t-florence" });
+      mockPrisma.skuMonthlyVolume.upsert.mockResolvedValueOnce({ id: "sv-florence" });
+
+      mockPrisma.target.findMany.mockResolvedValueOnce([
+        {
+          id: "t-florence",
+          repId: REP_ID,
+          year: 2026,
+          month: 11,
+          collectionTarget: null,
+          collectionActual: 0,
+        },
+        {
+          id: "t-stale-alex",
+          repId: OTHER_REP_ID,
+          year: 2026,
+          month: 11,
+          collectionTarget: null,
+          collectionActual: 0,
+        },
+      ]);
+      mockPrisma.target.deleteMany.mockResolvedValueOnce({ count: 1 });
+
+      mockPrisma.skuMonthlyVolume.findMany.mockResolvedValueOnce([
+        { id: "sv-florence", repId: REP_ID, skuId: SKU_ID, year: 2026, month: 11 },
+        { id: "sv-stale-alex", repId: OTHER_REP_ID, skuId: SKU_ID, year: 2026, month: 11 },
+      ]);
+      mockPrisma.skuMonthlyVolume.deleteMany.mockResolvedValueOnce({ count: 1 });
+      mockPrisma.user.deleteMany.mockResolvedValueOnce({ count: 1 });
+
+      const adminToken = makeToken({ id: ADMIN_ID, role: "admin" });
+      const res = await request(app)
+        .post("/import/legacy-data")
+        .set("Authorization", `Bearer ${adminToken}`)
+        .send({
+          reconcile: true,
+          repData: [
+            {
+              Region: "Central",
+              Territory: "Nyeri/Kirinyaga/Embu",
+              Rep: "Florence Ngishu",
+              Year: 2026,
+              Month: 11,
+              Sales_Target: 5000,
+              Sales_Actual: 3332,
+            },
+          ],
+          skuData: [
+            {
+              Region: "Central",
+              Territory: "Nyeri/Kirinyaga/Embu",
+              Rep: "Florence Ngishu",
+              SKU: "SUPA #2",
+              Year: 2026,
+              Month: 11,
+              Volume: 320,
+            },
+          ],
+        });
+
+      expect(res.status).toBe(201);
+      expect(mockPrisma.target.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            repId: { not: null },
+            OR: [{ year: 2026, month: 11 }],
+          },
+        })
+      );
+      expect(mockPrisma.target.deleteMany).toHaveBeenCalledWith({
+        where: { id: { in: ["t-stale-alex"] } },
+      });
+      expect(mockPrisma.skuMonthlyVolume.deleteMany).toHaveBeenCalledWith({
+        where: { id: { in: ["sv-stale-alex"] } },
+      });
+      expect(mockPrisma.dealerMonthlyPerformance.deleteMany).not.toHaveBeenCalled();
+      expect(mockPrisma.distributorCollectionMonthly.deleteMany).not.toHaveBeenCalled();
+      expect(mockPrisma.weeklySales.deleteMany).not.toHaveBeenCalled();
+      expect(mockPrisma.user.deleteMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            role: "rep",
+            active: false,
+            phone: { startsWith: "legacy-" },
+          }),
+        })
+      );
     });
 
     it("exposes live-status to all roles and gates sync-status to national_manager/admin", async () => {

@@ -218,7 +218,7 @@ def main():
     headers = {"Authorization": f"Bearer {args.token}", "Content-Type": "application/json"}
     resp = requests.post(
         f"{args.api.rstrip('/')}/import/legacy-data",
-        json=payload,
+        json={**payload, "reconcile": True},
         headers=headers,
         timeout=120,
     )

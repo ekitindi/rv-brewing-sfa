@@ -484,7 +484,7 @@ export const openApiSpec = {
     "/import/legacy-data": {
       post: {
         tags: ["Import"],
-        summary: "Import historical master_sales_data.xlsx sheets (admin / national_manager)",
+        summary: "Import historical master_sales_data.xlsx sheets (with optional reconcile pruning)",
         responses: { "201": { description: "Import summary counts" } },
       },
     },

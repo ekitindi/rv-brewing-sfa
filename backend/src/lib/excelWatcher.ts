@@ -232,7 +232,7 @@ async function executeSync(
       excelPath,
       trigger === "watch"
     );
-    const result = await importMasterPayload(parsed);
+    const result = await importMasterPayload(parsed, { reconcile: true });
 
     // Re-compute or store the hash of the file we just parsed.
     lastSyncedHash = fileHash;
