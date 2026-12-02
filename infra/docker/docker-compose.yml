@@ -7,7 +7,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme}
       POSTGRES_DB: ${POSTGRES_DB:-rv_brewing_sfa}
     ports:
-      - "5432:5432"
+      - "${DB_PORT:-5432}:5432"
     volumes:
       - sfa_db_data:/var/lib/postgresql/data
     healthcheck:
@@ -33,7 +33,7 @@ services:
       ODOO_USERNAME: ${ODOO_USERNAME:-}
       ODOO_API_KEY: ${ODOO_API_KEY:-}
     ports:
-      - "4000:4000"
+      - "${BACKEND_PORT:-4000}:4000"
 
   web-dashboard:
     build:

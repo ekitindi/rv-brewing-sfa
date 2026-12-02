@@ -1,3 +1,5 @@
+import { env } from "../config/env";
+
 export const openApiSpec = {
   openapi: "3.0.3",
   info: {
@@ -7,7 +9,7 @@ export const openApiSpec = {
       "REST API for the RV Brewing Sales Force Automation (SFA) platform — field capture, reporting, legacy import, and Odoo ERP readiness.",
   },
   servers: [
-    { url: "http://localhost:4000", description: "Local development" },
+    { url: `http://localhost:${env.PORT}`, description: "Local development" },
     { url: "/api", description: "Nginx reverse proxy" },
   ],
   components: {
