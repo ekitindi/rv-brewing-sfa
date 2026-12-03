@@ -993,6 +993,41 @@ reportsRouter.get(
       });
     }
 
+    const windowMonths: Array<{ year: number; month: number }> = [];
+    for (let offset = -2; offset <= 0; offset++) {
+      const total = year * 12 + (month - 1) + offset;
+      windowMonths.push({
+        year: Math.floor(total / 12),
+        month: (total % 12) + 1,
+      });
+    }
+    const distIds = distributors.map((d) => d.distributorId);
+    const windowPerfRows =
+      distIds.length > 0
+        ? await prisma.dealerMonthlyPerformance.findMany({
+            where: { distributorId: { in: distIds }, OR: windowMonths },
+            select: { distributorId: true, year: true, month: true, actual: true },
+          })
+        : [];
+    const activeMonthsByDist = new Map<string, Set<string>>();
+    for (const wp of windowPerfRows) {
+      if (Number(wp.actual) <= 0) continue;
+      let set = activeMonthsByDist.get(wp.distributorId);
+      if (!set) {
+        set = new Set<string>();
+        activeMonthsByDist.set(wp.distributorId, set);
+      }
+      set.add(`${wp.year}-${wp.month}`);
+    }
+    const enrichedDistributors = distributors.map((d) => {
+      const activeMonthsCount = activeMonthsByDist.get(d.distributorId)?.size ?? 0;
+      return {
+        ...d,
+        activeMonthsCount,
+        activityStatus: classifyDistributorActivity(activeMonthsCount, 2),
+      };
+    });
+
     return res.json({
       year,
       month,
@@ -1035,12 +1070,360 @@ reportsRouter.get(
         uom: s.sku.uom,
         volume: Number(s.volume),
       })),
-      distributors,
+      distributors: enrichedDistributors,
       weeklySales: weeklySales.map((w) => ({
         week: w.week,
         sales: Number(w.sales),
       })),
       recentVisits,
+    });
+  })
+);
+
+// Detailed distributor performance, MoM trends, and collection rate trend (RBAC-scoped).
+reportsRouter.get(
+  "/distributor-detail/:distributorId",
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const query = volumeTrendsQuerySchema.parse(req.query);
+    const now = new Date();
+    const year = query.year ?? now.getFullYear();
+    const month = query.month ?? now.getMonth() + 1;
+    const quarterInfo = getQuarterInfo(year, month);
+    const priorMonth = month === 1 ? 12 : month - 1;
+    const priorYear = month === 1 ? year - 1 : year;
+
+    const outlet = await prisma.outlet.findUnique({
+      where: { id: req.params.distributorId },
+      include: {
+        territory: { include: { region: true } },
+        assignedRep: { select: { id: true, name: true } },
+      },
+    });
+
+    if (!outlet) {
+      throw new HttpError(404, "Distributor not found");
+    }
+
+    const actor = req.user!;
+    let allowed =
+      actor.role === "csuite" ||
+      actor.role === "national_manager" ||
+      actor.role === "admin" ||
+      (actor.role === "regional_manager" &&
+        actor.regionId !== undefined &&
+        outlet.territory.regionId === actor.regionId);
+
+    if (!allowed && actor.role === "rep") {
+      if (outlet.assignedRepId === actor.id) {
+        allowed = true;
+      } else {
+        const [dpCount, colCount] = await Promise.all([
+          prisma.dealerMonthlyPerformance.count({
+            where: { distributorId: outlet.id, repId: actor.id },
+          }),
+          prisma.distributorCollectionMonthly.count({
+            where: { distributorId: outlet.id, repId: actor.id },
+          }),
+        ]);
+        allowed = dpCount > 0 || colCount > 0;
+      }
+    }
+
+    if (!allowed) {
+      throw new HttpError(403, "Insufficient permissions to view this distributor");
+    }
+
+    const [dealerPerfs, colPerfs] = await Promise.all([
+      prisma.dealerMonthlyPerformance.findMany({
+        where: {
+          distributorId: outlet.id,
+          OR: [{ year: { lt: year } }, { year, month: { lte: month } }],
+        },
+        include: {
+          rep: { select: { id: true, name: true } },
+          territory: { select: { name: true } },
+        },
+        orderBy: [{ year: "asc" }, { month: "asc" }],
+      }),
+      prisma.distributorCollectionMonthly.findMany({
+        where: {
+          distributorId: outlet.id,
+          OR: [{ year: { lt: year } }, { year, month: { lte: month } }],
+        },
+        include: {
+          rep: { select: { id: true, name: true } },
+          territory: { select: { name: true } },
+        },
+        orderBy: [{ year: "asc" }, { month: "asc" }],
+      }),
+    ]);
+
+    const monthlyMap = new Map<
+      string,
+      {
+        year: number;
+        month: number;
+        salesTarget: number;
+        salesActual: number;
+        salesBilledKes: number;
+        collectionsKes: number;
+      }
+    >();
+
+    const ensurePeriod = (y: number, m: number) => {
+      const k = `${y}-${String(m).padStart(2, "0")}`;
+      let item = monthlyMap.get(k);
+      if (!item) {
+        item = {
+          year: y,
+          month: m,
+          salesTarget: 0,
+          salesActual: 0,
+          salesBilledKes: 0,
+          collectionsKes: 0,
+        };
+        monthlyMap.set(k, item);
+      }
+      return item;
+    };
+
+    for (const d of dealerPerfs) {
+      const item = ensurePeriod(d.year, d.month);
+      item.salesTarget += Number(d.target);
+      item.salesActual += Number(d.actual);
+    }
+
+    for (const c of colPerfs) {
+      const item = ensurePeriod(c.year, c.month);
+      item.salesBilledKes += Number(c.salesBilled);
+      item.collectionsKes += Number(c.collectionsReceived);
+    }
+
+    const buildRollup = (
+      items: Array<{
+        salesTarget: number;
+        salesActual: number;
+        salesBilledKes: number;
+        collectionsKes: number;
+      }>
+    ) => {
+      const salesTarget = items.reduce((s, r) => s + r.salesTarget, 0);
+      const salesActual = items.reduce((s, r) => s + r.salesActual, 0);
+      const salesBilled = items.reduce((s, r) => s + r.salesBilledKes, 0);
+      const collections = items.reduce((s, r) => s + r.collectionsKes, 0);
+      return {
+        salesTarget,
+        salesActual,
+        achievementPct: salesTarget > 0 ? salesActual / salesTarget : null,
+        collectionTarget: salesBilled > 0 ? salesBilled : null,
+        collectionActual: collections,
+        collectionRate: salesBilled > 0 ? collections / salesBilled : null,
+      };
+    };
+
+    const ytdRows = Array.from(monthlyMap.values()).filter(
+      (r) => r.year === year && r.month <= month
+    );
+    const mtdRows = ytdRows.filter((r) => r.month === month);
+    const qtdRows = ytdRows.filter(
+      (r) => r.month >= quarterInfo.startMonth && r.month <= month
+    );
+    const baselineRows = Array.from(monthlyMap.values()).filter(
+      (r) => r.year === quarterInfo.baselineYear && r.month === quarterInfo.baselineMonth
+    );
+    const priorRows = Array.from(monthlyMap.values()).filter(
+      (r) => r.year === priorYear && r.month === priorMonth
+    );
+
+    const mtd = buildRollup(mtdRows);
+    const qtd = buildRollup(qtdRows);
+    const ytd = buildRollup(ytdRows);
+    const baseline = buildRollup(baselineRows);
+    const prior = buildRollup(priorRows);
+
+    const salesMomPct =
+      prior.salesActual > 0 ? (mtd.salesActual - prior.salesActual) / prior.salesActual : null;
+    const collectionRateMomPct =
+      mtd.collectionRate !== null && prior.collectionRate !== null && prior.collectionRate > 0
+        ? (mtd.collectionRate - prior.collectionRate) / prior.collectionRate
+        : null;
+    const collectionRateMomPts =
+      mtd.collectionRate !== null && prior.collectionRate !== null
+        ? mtd.collectionRate - prior.collectionRate
+        : null;
+    const salesMomDriver = analyzeMomDrivers({
+      priorActual: prior.salesActual,
+      currActual: mtd.salesActual,
+      includeRepNames: false,
+    });
+
+    // Rolling 3-month activity status
+    const windowSet = new Set<string>();
+    for (let offset = -2; offset <= 0; offset++) {
+      const total = year * 12 + (month - 1) + offset;
+      const wy = Math.floor(total / 12);
+      const wm = (total % 12) + 1;
+      windowSet.add(`${wy}-${String(wm).padStart(2, "0")}`);
+    }
+    let activeMonthsCount = 0;
+    for (const [k, v] of monthlyMap.entries()) {
+      if (windowSet.has(k) && v.salesActual > 0) {
+        activeMonthsCount += 1;
+      }
+    }
+    const activityStatus = classifyDistributorActivity(activeMonthsCount, 2);
+
+    const sorted = Array.from(monthlyMap.values()).sort(
+      (a, b) => a.year - b.year || a.month - b.month
+    );
+    const startIdx = Math.max(0, sorted.length - query.months);
+    const sliced = sorted.slice(startIdx);
+
+    const volumeTrends = sliced.map((pt, idx) => {
+      const prev = startIdx + idx > 0 ? sorted[startIdx + idx - 1] : null;
+      const momPct =
+        prev && prev.salesActual > 0 ? (pt.salesActual - prev.salesActual) / prev.salesActual : null;
+      const shortMonth = MONTH_NAMES[pt.month]?.slice(0, 3) ?? String(pt.month);
+      return {
+        year: pt.year,
+        month: pt.month,
+        label: `${shortMonth} ${pt.year}`,
+        actual: pt.salesActual,
+        target: pt.salesTarget,
+        momPct,
+      };
+    });
+
+    const collectionTrends = sliced.map((pt) => {
+      const shortMonth = MONTH_NAMES[pt.month]?.slice(0, 3) ?? String(pt.month);
+      const rate =
+        pt.salesBilledKes > 0 ? pt.collectionsKes / pt.salesBilledKes : null;
+      return {
+        year: pt.year,
+        month: pt.month,
+        label: `${shortMonth} ${pt.year}`,
+        salesBilledKes: pt.salesBilledKes,
+        collectionsKes: pt.collectionsKes,
+        collectionRate: rate,
+        collectionRatePct: rate !== null ? Number((rate * 100).toFixed(1)) : null,
+      };
+    });
+
+    const repHistMap = new Map<
+      string,
+      {
+        repId: string | null;
+        repName: string;
+        territoryName: string;
+        firstPeriod: string;
+        latestPeriod: string;
+        totalCases: number;
+        totalCollectionsKes: number;
+      }
+    >();
+
+    const touchRepHist = (
+      repId: string | null,
+      repName: string | null | undefined,
+      territoryName: string | null | undefined,
+      y: number,
+      m: number,
+      cases: number,
+      colKes: number
+    ) => {
+      if (!repName) return;
+      const periodKey = `${y}-${String(m).padStart(2, "0")}`;
+      const key = `${repId ?? repName}`;
+      const prev = repHistMap.get(key);
+      if (prev) {
+        if (periodKey < prev.firstPeriod) prev.firstPeriod = periodKey;
+        if (periodKey > prev.latestPeriod) {
+          prev.latestPeriod = periodKey;
+          if (territoryName) prev.territoryName = territoryName;
+        }
+        prev.totalCases += cases;
+        prev.totalCollectionsKes += colKes;
+      } else {
+        repHistMap.set(key, {
+          repId,
+          repName,
+          territoryName: territoryName ?? "Unassigned",
+          firstPeriod: periodKey,
+          latestPeriod: periodKey,
+          totalCases: cases,
+          totalCollectionsKes: colKes,
+        });
+      }
+    };
+
+    for (const d of dealerPerfs) {
+      touchRepHist(
+        d.repId,
+        d.rep?.name,
+        d.territory?.name,
+        d.year,
+        d.month,
+        Number(d.actual),
+        0
+      );
+    }
+    for (const c of colPerfs) {
+      touchRepHist(
+        c.repId,
+        c.rep?.name,
+        c.territory?.name,
+        c.year,
+        c.month,
+        0,
+        Number(c.collectionsReceived)
+      );
+    }
+
+    const repHistory = Array.from(repHistMap.values()).sort((a, b) =>
+      b.latestPeriod.localeCompare(a.latestPeriod)
+    );
+
+    return res.json({
+      year,
+      month,
+      quarter: `Q${quarterInfo.quarter}`,
+      distributor: {
+        id: outlet.id,
+        name: outlet.name,
+        outletType: outlet.outletType,
+        region: outlet.territory.region.name,
+        territory: outlet.territory.name,
+        assignedRepName: outlet.assignedRep?.name ?? null,
+        activeMonthsCount,
+        activityStatus,
+      },
+      summary: {
+        baselinePeriod: {
+          year: quarterInfo.baselineYear,
+          month: quarterInfo.baselineMonth,
+          salesActual: baseline.salesActual,
+        },
+        mtd,
+        qtd,
+        ytd,
+        priorMonth: {
+          year: priorYear,
+          month: priorMonth,
+          salesActual: prior.salesActual,
+          collectionRate: prior.collectionRate,
+        },
+        salesMomPct,
+        isSalesMomAnomaly: salesMomDriver.isAnomaly,
+        salesMomSeverity: salesMomDriver.severity,
+        salesMomReason: salesMomDriver.reason,
+        collectionRateMomPct,
+        collectionRateMomPts,
+        collectionActionTier: classifyCollectionRate(mtd.collectionRate),
+        qtdCollectionActionTier: classifyCollectionRate(qtd.collectionRate),
+      },
+      volumeTrends,
+      collectionTrends,
+      repHistory,
     });
   })
 );
@@ -1083,6 +1466,17 @@ reportsRouter.get(
       where: {
         ...outletScope,
         status: "active",
+        OR: [
+          {
+            dealerMonthlyPerformances: {
+              some: {
+                OR: [{ year: { lt: year } }, { year, month: { lte: month } }],
+              },
+            },
+          },
+          { deliveries: { some: { deliveryDatetime: { lte: windowEnd } } } },
+          { collections: { some: { collectionDatetime: { lte: windowEnd } } } },
+        ],
       },
       include: {
         territory: { include: { region: true } },
@@ -1274,11 +1668,11 @@ reportsRouter.get(
     const month = query.month ?? now.getUTCMonth() + 1;
     const actor = req.user!;
 
-    let targetWhere: Prisma.TargetWhereInput = {};
+    let scopeWhere: { repId?: string; regionId?: string } = {};
     let scopeLabel = "Global";
 
     if (actor.role === "rep") {
-      targetWhere = { repId: actor.id };
+      scopeWhere = { repId: actor.id };
       scopeLabel = "My Territory";
     } else if (query.repId) {
       const rep = await prisma.user.findUnique({
@@ -1291,54 +1685,105 @@ reportsRouter.get(
       if (actor.role === "regional_manager" && rep.regionId !== actor.regionId) {
         throw new HttpError(403, "Insufficient permissions to view this sales rep");
       }
-      targetWhere = { repId: rep.id };
+      scopeWhere = { repId: rep.id };
       scopeLabel = rep.name;
     } else if (query.regionId || query.region) {
       const resolved = await resolveRegionFilter(query.regionId, query.region);
-      targetWhere = { regionId: resolved.id ?? "__none__" };
+      scopeWhere = { regionId: resolved.id ?? "__none__" };
       scopeLabel = resolved.name ?? "Region";
     } else if (actor.role === "regional_manager") {
       const resolved = await resolveRegionFilter(actor.regionId ?? undefined);
-      targetWhere = { regionId: actor.regionId ?? "__none__" };
+      scopeWhere = { regionId: actor.regionId ?? "__none__" };
       scopeLabel = resolved.name ?? "My Region";
     }
 
-    const targets = await prisma.target.findMany({
-      where: {
-        ...targetWhere,
-        OR: [{ year: { lt: year } }, { year, month: { lte: month } }],
-      },
-      select: {
-        year: true,
-        month: true,
-        salesActual: true,
-        salesTarget: true,
-      },
-      orderBy: [{ year: "asc" }, { month: "asc" }],
-    });
+    const periodFilter = {
+      ...scopeWhere,
+      OR: [{ year: { lt: year } }, { year, month: { lte: month } }],
+    };
+
+    const [targets, collections] = await Promise.all([
+      prisma.target.findMany({
+        where: periodFilter,
+        select: {
+          year: true,
+          month: true,
+          salesActual: true,
+          salesTarget: true,
+          collectionTarget: true,
+          collectionActual: true,
+        },
+        orderBy: [{ year: "asc" }, { month: "asc" }],
+      }),
+      prisma.distributorCollectionMonthly.findMany({
+        where: periodFilter,
+        select: {
+          year: true,
+          month: true,
+          salesBilled: true,
+          collectionsReceived: true,
+        },
+        orderBy: [{ year: "asc" }, { month: "asc" }],
+      }),
+    ]);
 
     const monthlyMap = new Map<
       string,
-      { year: number; month: number; actual: number; target: number }
+      {
+        year: number;
+        month: number;
+        actual: number;
+        target: number;
+        colBilledFromTarget: number;
+        colRecvFromTarget: number;
+        colBilledFromDist: number;
+        colRecvFromDist: number;
+        hasDistCols: boolean;
+      }
     >();
+
+    const getOrCreateBucket = (y: number, m: number) => {
+      const key = `${y}-${String(m).padStart(2, "0")}`;
+      let entry = monthlyMap.get(key);
+      if (!entry) {
+        entry = {
+          year: y,
+          month: m,
+          actual: 0,
+          target: 0,
+          colBilledFromTarget: 0,
+          colRecvFromTarget: 0,
+          colBilledFromDist: 0,
+          colRecvFromDist: 0,
+          hasDistCols: false,
+        };
+        monthlyMap.set(key, entry);
+      }
+      return entry;
+    };
+
     for (const t of targets) {
-      const key = `${t.year}-${String(t.month).padStart(2, "0")}`;
-      const existing = monthlyMap.get(key) ?? {
-        year: t.year,
-        month: t.month,
-        actual: 0,
-        target: 0,
-      };
+      const existing = getOrCreateBucket(t.year, t.month);
       existing.actual += Number(t.salesActual);
       existing.target += Number(t.salesTarget);
-      monthlyMap.set(key, existing);
+      existing.colBilledFromTarget += Number(t.collectionTarget);
+      existing.colRecvFromTarget += Number(t.collectionActual);
+    }
+
+    for (const c of collections) {
+      const existing = getOrCreateBucket(c.year, c.month);
+      existing.colBilledFromDist += Number(c.salesBilled);
+      existing.colRecvFromDist += Number(c.collectionsReceived);
+      existing.hasDistCols = true;
     }
 
     const sorted = Array.from(monthlyMap.values()).sort(
       (a, b) => a.year - b.year || a.month - b.month
     );
     const startIdx = Math.max(0, sorted.length - query.months);
-    const points = sorted.slice(startIdx).map((pt, idx) => {
+    const windowSlice = sorted.slice(startIdx);
+
+    const points = windowSlice.map((pt, idx) => {
       const prev = startIdx + idx > 0 ? sorted[startIdx + idx - 1] : null;
       const momPct =
         prev && prev.actual > 0 ? (pt.actual - prev.actual) / prev.actual : null;
@@ -1353,11 +1798,36 @@ reportsRouter.get(
       };
     });
 
+    const collectionPoints = windowSlice.map((pt) => {
+      const salesBilledKes = pt.hasDistCols
+        ? pt.colBilledFromDist
+        : pt.colBilledFromTarget;
+      const collectionsKes = pt.hasDistCols
+        ? pt.colRecvFromDist
+        : pt.colRecvFromTarget;
+      const collectionRate =
+        salesBilledKes > 0 ? collectionsKes / salesBilledKes : null;
+      const shortMonth = MONTH_NAMES[pt.month]?.slice(0, 3) ?? String(pt.month);
+      return {
+        year: pt.year,
+        month: pt.month,
+        label: `${shortMonth} ${pt.year}`,
+        salesBilledKes,
+        collectionsKes,
+        collectionRate,
+        collectionRatePct:
+          collectionRate !== null
+            ? Number((collectionRate * 100).toFixed(1))
+            : null,
+      };
+    });
+
     return res.json({
       year,
       month,
       scopeLabel,
       points,
+      collectionPoints,
     });
   })
 );

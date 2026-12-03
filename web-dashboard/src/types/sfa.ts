@@ -211,9 +211,68 @@ export interface RepDetailResponse {
     salesBilledKes: number;
     collectionsKes: number;
     collectionRate: number | null;
+    activeMonthsCount?: number;
+    activityStatus?: DistributorActivityStatus;
   }>;
   weeklySales: Array<{ week: number; sales: number }>;
   recentVisits: VisitRecord[];
+}
+
+export interface CollectionTrendPoint {
+  year: number;
+  month: number;
+  label: string;
+  salesBilledKes: number;
+  collectionsKes: number;
+  collectionRate: number | null;
+  collectionRatePct: number | null;
+}
+
+export interface DistributorDetailResponse {
+  year: number;
+  month: number;
+  quarter: string;
+  distributor: {
+    id: string;
+    name: string;
+    outletType: string;
+    region: string;
+    territory: string;
+    assignedRepName: string | null;
+    activeMonthsCount: number;
+    activityStatus: DistributorActivityStatus;
+  };
+  summary: {
+    baselinePeriod: { year: number; month: number; salesActual: number };
+    mtd: PeriodRollup;
+    qtd: PeriodRollup;
+    ytd: PeriodRollup;
+    priorMonth: {
+      year: number;
+      month: number;
+      salesActual: number;
+      collectionRate: number | null;
+    };
+    salesMomPct: number | null;
+    isSalesMomAnomaly: boolean;
+    salesMomSeverity: MomSeverity;
+    salesMomReason: string | null;
+    collectionRateMomPct: number | null;
+    collectionRateMomPts: number | null;
+    collectionActionTier: CollectionActionTier;
+    qtdCollectionActionTier: CollectionActionTier;
+  };
+  volumeTrends: VolumeTrendPoint[];
+  collectionTrends: CollectionTrendPoint[];
+  repHistory: Array<{
+    repId: string | null;
+    repName: string;
+    territoryName: string;
+    firstPeriod: string;
+    latestPeriod: string;
+    totalCases: number;
+    totalCollectionsKes: number;
+  }>;
 }
 
 export interface ChurnRow {
@@ -267,6 +326,7 @@ export interface VolumeTrendsResponse {
   month: number;
   scopeLabel: string;
   points: VolumeTrendPoint[];
+  collectionPoints?: CollectionTrendPoint[];
 }
 
 export interface CompetitorRollupRow {

@@ -56,6 +56,7 @@ jest.mock("../lib/prisma", () => ({
       findFirst: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
+      deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
     visit: {
       findMany: jest.fn().mockResolvedValue([]),
@@ -1280,9 +1281,50 @@ describe("Phase 1 API endpoints", () => {
         name: "Central",
       });
       mockPrisma.target.findMany.mockResolvedValueOnce([
-        { year: 2026, month: 9, salesActual: "10000", salesTarget: "12000" },
-        { year: 2026, month: 10, salesActual: "12000", salesTarget: "12000" },
-        { year: 2026, month: 11, salesActual: "14527", salesTarget: "21000" },
+        {
+          year: 2026,
+          month: 9,
+          salesActual: "10000",
+          salesTarget: "12000",
+          collectionTarget: "0",
+          collectionActual: "0",
+        },
+        {
+          year: 2026,
+          month: 10,
+          salesActual: "12000",
+          salesTarget: "12000",
+          collectionTarget: "0",
+          collectionActual: "0",
+        },
+        {
+          year: 2026,
+          month: 11,
+          salesActual: "14527",
+          salesTarget: "21000",
+          collectionTarget: "0",
+          collectionActual: "0",
+        },
+      ]);
+      mockPrisma.distributorCollectionMonthly.findMany.mockResolvedValueOnce([
+        {
+          year: 2026,
+          month: 9,
+          salesBilled: "1000000",
+          collectionsReceived: "800000",
+        },
+        {
+          year: 2026,
+          month: 10,
+          salesBilled: "1200000",
+          collectionsReceived: "1080000",
+        },
+        {
+          year: 2026,
+          month: 11,
+          salesBilled: "1500000",
+          collectionsReceived: "1350000",
+        },
       ]);
 
       const res = await request(app)
@@ -1293,6 +1335,12 @@ describe("Phase 1 API endpoints", () => {
       expect(res.body.scopeLabel).toBe("Central");
       expect(res.body.points).toHaveLength(3);
       expect(res.body.points[1].momPct).toBeCloseTo(0.2);
+      expect(res.body.collectionPoints).toHaveLength(3);
+      expect(res.body.collectionPoints[0].salesBilledKes).toBe(1000000);
+      expect(res.body.collectionPoints[0].collectionsKes).toBe(800000);
+      expect(res.body.collectionPoints[0].collectionRatePct).toBeCloseTo(80.0);
+      expect(res.body.collectionPoints[1].collectionRatePct).toBeCloseTo(90.0);
+      expect(res.body.collectionPoints[2].collectionRatePct).toBeCloseTo(90.0);
 
       // Regional manager cannot query volume trends for a rep in another region
       const rmToken = makeToken({
@@ -1456,6 +1504,227 @@ describe("Phase 1 API endpoints", () => {
         .delete(`/regions/territories/${TERRITORY_ID}`)
         .set("Authorization", `Bearer ${nmToken}`);
       expect(deletedRes.status).toBe(204);
+    });
+
+    it("scopes /reports/churn to sales/activity outlets and deduplicates distributors by region on import", async () => {
+      const csuiteToken = makeToken({ id: ADMIN_ID, role: "csuite" });
+      mockPrisma.region.findFirst.mockResolvedValueOnce({
+        id: REGION_A_ID,
+        name: "Central",
+      });
+      mockPrisma.outlet.findMany.mockResolvedValueOnce([
+        {
+          id: OUTLET_ID,
+          name: "Viceroy Nyeri",
+          outletType: "distributor",
+          territory: { name: "Nyeri", region: { name: "Central" } },
+          dealerMonthlyPerformances: [
+            { year: 2026, month: 10, target: 1000, actual: 900 },
+            { year: 2026, month: 11, target: 1000, actual: 1155 },
+          ],
+          deliveries: [],
+          collections: [],
+        },
+      ]);
+
+      const churnRes = await request(app)
+        .get("/reports/churn?year=2026&month=11&region=Central")
+        .set("Authorization", `Bearer ${csuiteToken}`);
+
+      expect(churnRes.status).toBe(200);
+      expect(churnRes.body.rows).toHaveLength(1);
+      expect(churnRes.body.rows[0].activityStatus).toBe("active");
+      expect(mockPrisma.outlet.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            status: "active",
+            territory: { regionId: REGION_A_ID },
+            OR: expect.arrayContaining([
+              expect.objectContaining({
+                dealerMonthlyPerformances: expect.any(Object),
+              }),
+            ]),
+          }),
+        })
+      );
+
+      // Region-level distributor matching reuses one Outlet across territories and prunes orphans
+      const TERRITORY_B_ID = "99999999-9999-4999-8999-999999999999";
+      mockPrisma.region.findMany.mockResolvedValueOnce([{ id: REGION_A_ID, name: "Central" }]);
+      mockPrisma.territory.findMany.mockResolvedValueOnce([
+        { id: TERRITORY_ID, name: "Central", regionId: REGION_A_ID },
+        { id: TERRITORY_B_ID, name: "Nyeri/Kirinyaga/Embu", regionId: REGION_A_ID },
+      ]);
+      mockPrisma.user.findMany.mockResolvedValueOnce([
+        { id: REP_ID, name: "Florence Ngishu", regionId: REGION_A_ID, territoryId: TERRITORY_B_ID },
+      ]);
+      mockPrisma.sKU.findMany.mockResolvedValueOnce([]);
+      mockPrisma.outlet.findMany.mockResolvedValueOnce([
+        {
+          id: OUTLET_ID,
+          name: "Viceroy Nyeri",
+          territoryId: TERRITORY_ID,
+          assignedRepId: REP_ID,
+          territory: { regionId: REGION_A_ID },
+        },
+      ]);
+      mockPrisma.target.upsert.mockResolvedValue({ id: "t-1" });
+      mockPrisma.dealerMonthlyPerformance.upsert.mockResolvedValue({ id: "dp-1" });
+      mockPrisma.outlet.update.mockResolvedValueOnce({ id: OUTLET_ID });
+      mockPrisma.target.findMany.mockResolvedValueOnce([]);
+      mockPrisma.dealerMonthlyPerformance.findMany.mockResolvedValueOnce([]);
+      mockPrisma.user.deleteMany.mockResolvedValueOnce({ count: 0 });
+      mockPrisma.outlet.deleteMany.mockResolvedValueOnce({ count: 1 });
+
+      const adminToken = makeToken({ id: ADMIN_ID, role: "admin" });
+      const importRes = await request(app)
+        .post("/import/legacy-data")
+        .set("Authorization", `Bearer ${adminToken}`)
+        .send({
+          reconcile: true,
+          repData: [
+            {
+              Region: "Central",
+              Territory: "Nyeri/Kirinyaga/Embu",
+              Rep: "Florence Ngishu",
+              Year: 2026,
+              Month: 11,
+              Target: 5000,
+              Actual: 3332,
+            },
+          ],
+          dealerData: [
+            {
+              Region: "Central",
+              Territory: "Nyeri/Kirinyaga/Embu",
+              Rep: "Florence Ngishu",
+              Distributor: "Viceroy Nyeri",
+              Year: 2026,
+              Month: 11,
+              Target: 1000,
+              Actual: 1155,
+            },
+          ],
+        });
+
+      expect(importRes.status).toBe(201);
+      expect(mockPrisma.outlet.create).not.toHaveBeenCalled();
+      expect(mockPrisma.outlet.update).toHaveBeenCalledWith({
+        where: { id: OUTLET_ID },
+        data: { territoryId: TERRITORY_B_ID, assignedRepId: REP_ID },
+      });
+      expect(mockPrisma.outlet.deleteMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            outletType: "distributor",
+            externalId: null,
+          }),
+        })
+      );
+    });
+
+    it("returns distributor drill-down metrics & trends with RBAC enforcement", async () => {
+      const csuiteToken = makeToken({ id: ADMIN_ID, role: "csuite" });
+      mockPrisma.outlet.findUnique.mockResolvedValueOnce({
+        id: OUTLET_ID,
+        name: "Viceroy Nyeri",
+        outletType: "distributor",
+        assignedRepId: REP_ID,
+        assignedRep: { id: REP_ID, name: "Florence Ngishu" },
+        territory: {
+          name: "Nyeri/Kirinyaga/Embu",
+          regionId: REGION_A_ID,
+          region: { id: REGION_A_ID, name: "Central" },
+        },
+      });
+      mockPrisma.dealerMonthlyPerformance.findMany.mockResolvedValueOnce([
+        {
+          year: 2026,
+          month: 10,
+          target: "1000",
+          actual: "900",
+          repId: REP_ID,
+          rep: { id: REP_ID, name: "Florence Ngishu" },
+          territory: { name: "Nyeri/Kirinyaga/Embu" },
+        },
+        {
+          year: 2026,
+          month: 11,
+          target: "1000",
+          actual: "1155",
+          repId: REP_ID,
+          rep: { id: REP_ID, name: "Florence Ngishu" },
+          territory: { name: "Nyeri/Kirinyaga/Embu" },
+        },
+      ]);
+      mockPrisma.distributorCollectionMonthly.findMany.mockResolvedValueOnce([
+        {
+          year: 2026,
+          month: 10,
+          salesBilled: "100000",
+          collectionsReceived: "90000",
+          repId: REP_ID,
+          rep: { id: REP_ID, name: "Florence Ngishu" },
+          territory: { name: "Nyeri/Kirinyaga/Embu" },
+        },
+        {
+          year: 2026,
+          month: 11,
+          salesBilled: "120000",
+          collectionsReceived: "96000",
+          repId: REP_ID,
+          rep: { id: REP_ID, name: "Florence Ngishu" },
+          territory: { name: "Nyeri/Kirinyaga/Embu" },
+        },
+      ]);
+
+      const res = await request(app)
+        .get(`/reports/distributor-detail/${OUTLET_ID}?year=2026&month=11`)
+        .set("Authorization", `Bearer ${csuiteToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.distributor.name).toBe("Viceroy Nyeri");
+      expect(res.body.distributor.activityStatus).toBe("active");
+      expect(res.body.summary.mtd.salesActual).toBe(1155);
+      expect(res.body.summary.qtd.salesActual).toBe(2055);
+      expect(res.body.summary.mtd.collectionRate).toBeCloseTo(0.8);
+      expect(res.body.summary.salesMomPct).toBeCloseTo((1155 - 900) / 900);
+      expect(res.body.volumeTrends).toHaveLength(2);
+      expect(res.body.collectionTrends).toHaveLength(2);
+      expect(res.body.collectionTrends[1].collectionRatePct).toBe(80);
+      expect(res.body.repHistory).toHaveLength(1);
+
+      // Regional manager from another region gets 403
+      const rmOtherToken = makeToken({
+        id: ADMIN_ID,
+        role: "regional_manager",
+        regionId: REGION_B_ID,
+      });
+      mockPrisma.outlet.findUnique.mockResolvedValueOnce({
+        id: OUTLET_ID,
+        name: "Viceroy Nyeri",
+        assignedRepId: REP_ID,
+        territory: { name: "Nyeri", regionId: REGION_A_ID, region: { name: "Central" } },
+      });
+      const rmForbidden = await request(app)
+        .get(`/reports/distributor-detail/${OUTLET_ID}?year=2026&month=11`)
+        .set("Authorization", `Bearer ${rmOtherToken}`);
+      expect(rmForbidden.status).toBe(403);
+
+      // Unassigned rep with no history gets 403
+      const otherRepToken = makeToken({ id: OTHER_REP_ID, role: "rep" });
+      mockPrisma.outlet.findUnique.mockResolvedValueOnce({
+        id: OUTLET_ID,
+        name: "Viceroy Nyeri",
+        assignedRepId: REP_ID,
+        territory: { name: "Nyeri", regionId: REGION_A_ID, region: { name: "Central" } },
+      });
+      mockPrisma.dealerMonthlyPerformance.count.mockResolvedValueOnce(0);
+      mockPrisma.distributorCollectionMonthly.count.mockResolvedValueOnce(0);
+      const repForbidden = await request(app)
+        .get(`/reports/distributor-detail/${OUTLET_ID}?year=2026&month=11`)
+        .set("Authorization", `Bearer ${otherRepToken}`);
+      expect(repForbidden.status).toBe(403);
     });
   });
 });

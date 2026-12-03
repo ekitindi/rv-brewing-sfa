@@ -130,11 +130,35 @@ export async function importMasterPayload(
   );
 
   const existingOutlets = await prisma.outlet.findMany({
-    select: { id: true, name: true, territoryId: true },
+    select: {
+      id: true,
+      name: true,
+      territoryId: true,
+      assignedRepId: true,
+      territory: { select: { regionId: true } },
+    },
   });
-  const outletCache = new Map<string, string>(
-    existingOutlets.map((o) => [`${o.territoryId}:${o.name.trim().toLowerCase()}`, o.id])
-  );
+  const outletCache = new Map<
+    string,
+    { id: string; territoryId: string; assignedRepId: string | null }
+  >();
+  const outletById = new Map<
+    string,
+    { id: string; territoryId: string; assignedRepId: string | null }
+  >();
+  for (const o of existingOutlets) {
+    const regId = o.territory?.regionId ?? o.territoryId;
+    const key = `${regId}:${o.name.trim().toLowerCase()}`;
+    const entry = {
+      id: o.id,
+      territoryId: o.territoryId,
+      assignedRepId: o.assignedRepId ?? null,
+    };
+    if (!outletCache.has(key)) {
+      outletCache.set(key, entry);
+    }
+    outletById.set(o.id, entry);
+  }
 
   let regionsCreated = 0;
   let territoriesCreated = 0;
@@ -253,13 +277,14 @@ export async function importMasterPayload(
 
   async function ensureDistributor(
     rawName: string,
+    regionId: string,
     territoryId: string,
     repId: string | null
   ): Promise<string> {
     const name = toTitleCase(rawName);
-    const key = `${territoryId}:${name.toLowerCase()}`;
+    const key = `${regionId}:${name.toLowerCase()}`;
     const cached = outletCache.get(key);
-    if (cached) return cached;
+    if (cached) return cached.id;
 
     const created = await prisma.outlet.create({
       data: {
@@ -270,8 +295,64 @@ export async function importMasterPayload(
         status: "active",
       },
     });
-    outletCache.set(key, created.id);
+    const entry = {
+      id: created.id,
+      territoryId: created.territoryId ?? territoryId,
+      assignedRepId: created.assignedRepId ?? repId,
+    };
+    outletCache.set(key, entry);
+    outletById.set(created.id, entry);
     return created.id;
+  }
+
+  const latestOutletAssignment = new Map<
+    string,
+    {
+      ym: number;
+      preferDealer: boolean;
+      hasActivity: boolean;
+      territoryId: string;
+      repId: string | null;
+    }
+  >();
+
+  function recordOutletAssignment(params: {
+    distributorId: string;
+    year: number;
+    month: number;
+    preferDealer: boolean;
+    hasActivity: boolean;
+    territoryId: string;
+    repId: string | null;
+  }): void {
+    const ym = params.year * 100 + params.month;
+    const prev = latestOutletAssignment.get(params.distributorId);
+    if (!prev) {
+      latestOutletAssignment.set(params.distributorId, {
+        ym,
+        preferDealer: params.preferDealer,
+        hasActivity: params.hasActivity,
+        territoryId: params.territoryId,
+        repId: params.repId,
+      });
+      return;
+    }
+    const shouldReplace =
+      ym > prev.ym ||
+      (ym === prev.ym &&
+        ((params.preferDealer && !prev.preferDealer) ||
+          (params.preferDealer === prev.preferDealer &&
+            params.hasActivity &&
+            !prev.hasActivity)));
+    if (shouldReplace) {
+      latestOutletAssignment.set(params.distributorId, {
+        ym,
+        preferDealer: params.preferDealer,
+        hasActivity: params.hasActivity,
+        territoryId: params.territoryId,
+        repId: params.repId,
+      });
+    }
   }
 
   const importedTargetKeys = new Set<string>();
@@ -450,7 +531,7 @@ export async function importMasterPayload(
     );
     const repName = pickString(row, ["Rep", "Rep_Name", "rep_name", "repName"]);
     const repId = repName ? await ensureRep(repName, regionId, territoryId) : null;
-    const distributorId = await ensureDistributor(dealerName, territoryId, repId);
+    const distributorId = await ensureDistributor(dealerName, regionId, territoryId, repId);
 
     const target = pickNumber(row, ["Target", "target"]) ?? 0;
     const actual = pickNumber(row, ["Actual", "actual"]) ?? 0;
@@ -458,11 +539,24 @@ export async function importMasterPayload(
     const m = Math.trunc(month);
     const key = `${distributorId}:${y}:${m}`;
 
+    recordOutletAssignment({
+      distributorId,
+      year: y,
+      month: m,
+      preferDealer: true,
+      hasActivity: actual > 0 || target > 0,
+      territoryId,
+      repId,
+    });
+
     const prev = dealerAgg.get(key);
     if (prev) {
       prev.target += target;
       prev.actual += actual;
-      if (actual > 0 && repId) prev.repId = repId;
+      if (actual > 0 && repId) {
+        prev.repId = repId;
+        prev.territoryId = territoryId;
+      }
     } else {
       dealerAgg.set(key, {
         distributorId,
@@ -535,7 +629,7 @@ export async function importMasterPayload(
     );
     const repName = pickString(row, ["Rep", "Rep_Name", "rep_name", "repName"]);
     const repId = repName ? await ensureRep(repName, regionId, territoryId) : null;
-    const distributorId = await ensureDistributor(distributorName, territoryId, repId);
+    const distributorId = await ensureDistributor(distributorName, regionId, territoryId, repId);
 
     const salesBilled = pickNumber(row, ["Sales", "salesBilled", "sales"]) ?? 0;
     const collectionsReceived =
@@ -543,12 +637,25 @@ export async function importMasterPayload(
     const y = Math.trunc(year);
     const m = Math.trunc(month);
 
+    recordOutletAssignment({
+      distributorId,
+      year: y,
+      month: m,
+      preferDealer: false,
+      hasActivity: salesBilled > 0 || collectionsReceived > 0,
+      territoryId,
+      repId,
+    });
+
     const key = `${distributorId}:${y}:${m}`;
     const prev = colAgg.get(key);
     if (prev) {
       prev.salesBilled += salesBilled;
       prev.collectionsReceived += collectionsReceived;
-      if ((salesBilled > 0 || collectionsReceived > 0) && repId) prev.repId = repId;
+      if ((salesBilled > 0 || collectionsReceived > 0) && repId) {
+        prev.repId = repId;
+        prev.territoryId = territoryId;
+      }
     } else {
       colAgg.set(key, {
         distributorId,
@@ -601,6 +708,36 @@ export async function importMasterPayload(
       create: item,
     });
     collectionsImported++;
+  });
+
+  // Update distributor Outlet records to reflect their latest territory & rep going forward
+  const outletAssignmentUpdates: Array<{
+    id: string;
+    territoryId: string;
+    assignedRepId: string | null;
+  }> = [];
+  for (const [distributorId, latest] of latestOutletAssignment.entries()) {
+    const existing = outletById.get(distributorId);
+    if (
+      existing &&
+      (existing.territoryId !== latest.territoryId ||
+        existing.assignedRepId !== latest.repId)
+    ) {
+      outletAssignmentUpdates.push({
+        id: distributorId,
+        territoryId: latest.territoryId,
+        assignedRepId: latest.repId,
+      });
+    }
+  }
+  await runInChunks(outletAssignmentUpdates, 15, async (u) => {
+    await prisma.outlet.update({
+      where: { id: u.id },
+      data: {
+        territoryId: u.territoryId,
+        assignedRepId: u.assignedRepId,
+      },
+    });
   });
 
   // Roll up KES billed & collected onto Target rows so achievement & collection rates align.
@@ -827,6 +964,20 @@ export async function importMasterPayload(
       },
     });
 
+    const deletedOrphanOutlets = await prisma.outlet.deleteMany({
+      where: {
+        outletType: "distributor",
+        externalId: null,
+        dealerMonthlyPerformances: { none: {} },
+        distributorMonthlySummary: { none: {} },
+        visits: { none: {} },
+        deliveries: { none: {} },
+        collections: { none: {} },
+        distributorCollections: { none: {} },
+        childOutlets: { none: {} },
+      },
+    });
+
     const totalPruned =
       prunedTargets +
       resetCollections +
@@ -834,14 +985,16 @@ export async function importMasterPayload(
       prunedDealers +
       prunedCollections +
       prunedWeekly +
-      deletedOrphanReps.count;
+      deletedOrphanReps.count +
+      deletedOrphanOutlets.count;
     if (totalPruned > 0) {
       console.log(
         `[masterImport] Reconciled stale records: ` +
           `${prunedTargets} targets, ${resetCollections} target collections reset, ` +
           `${prunedSkus} SKU rows, ${prunedDealers} dealer rows, ` +
           `${prunedCollections} collection rows, ${prunedWeekly} weekly rows, ` +
-          `${deletedOrphanReps.count} orphaned legacy reps`
+          `${deletedOrphanReps.count} orphaned legacy reps, ` +
+          `${deletedOrphanOutlets.count} orphaned distributor outlets`
       );
     }
   }

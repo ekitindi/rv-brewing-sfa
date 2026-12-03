@@ -10,6 +10,8 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { ActivityStatusBadge } from "../components/ActionTierBadge";
+import CollectionRateTrendsCard from "../components/CollectionRateTrendsCard";
 import KenyaMap from "../components/KenyaMap";
 import PerformanceKpiStrip, {
   buildStripFromRegion,
@@ -21,6 +23,8 @@ import { useSync } from "../context/SyncContext";
 import { apiFetch } from "../lib/api";
 import type {
   AchievementResponse,
+  ChurnResponse,
+  DistributorActivityStatus,
   RegionalComparisonResponse,
   RegionRecord,
   UserProfile,
@@ -41,6 +45,8 @@ export default function ManagerDashboard({ year, month }: PeriodProps) {
   const { dataVersion } = useSync();
   const [achievement, setAchievement] = useState<AchievementResponse | null>(null);
   const [regionalComp, setRegionalComp] = useState<RegionalComparisonResponse | null>(null);
+  const [churn, setChurn] = useState<ChurnResponse | null>(null);
+  const [churnFilter, setChurnFilter] = useState<DistributorActivityStatus | "all">("all");
   const [volumeTrends, setVolumeTrends] = useState<VolumeTrendsResponse | null>(null);
   const [trendsLoading, setTrendsLoading] = useState(false);
   const [repUsers, setRepUsers] = useState<UserProfile[]>([]);
@@ -71,20 +77,16 @@ export default function ManagerDashboard({ year, month }: PeriodProps) {
 
   const loadRosterData = useCallback(async () => {
     const qs = `?year=${year}&month=${month}`;
-    const calls: [
-      Promise<AchievementResponse>,
-      Promise<RegionalComparisonResponse>,
-      Promise<UserProfile[]>,
-      Promise<RegionRecord[]>,
-    ] = [
+    const [achRes, regRes, churnRes, usersRes, regionsRes] = await Promise.all([
       apiFetch<AchievementResponse>(`/reports/achievement${qs}`),
       apiFetch<RegionalComparisonResponse>(`/reports/regional-comparison${qs}`),
+      apiFetch<ChurnResponse>(`/reports/churn${qs}`),
       canEditReps ? apiFetch<UserProfile[]>("/users?role=rep") : Promise.resolve([]),
       canEditReps ? apiFetch<RegionRecord[]>("/regions") : Promise.resolve([]),
-    ];
-    const [achRes, regRes, usersRes, regionsRes] = await Promise.all(calls);
+    ]);
     setAchievement(achRes);
     setRegionalComp(regRes);
+    setChurn(churnRes);
     setRepUsers(usersRes);
     setRegions(regionsRes);
   }, [year, month, canEditReps]);
@@ -327,6 +329,12 @@ export default function ManagerDashboard({ year, month }: PeriodProps) {
         loading={trendsLoading && !volumeTrends}
       />
 
+      <CollectionRateTrendsCard
+        scopeLabel={volumeTrends?.scopeLabel ?? effectiveTrendRegion ?? "Global"}
+        points={volumeTrends?.collectionPoints ?? []}
+        loading={trendsLoading && !volumeTrends}
+      />
+
       {regionalComp && (
         <RegionalComparisonTable
           data={regionalComp}
@@ -540,6 +548,121 @@ export default function ManagerDashboard({ year, month }: PeriodProps) {
           </tbody>
         </table>
       </div>
+
+      {(() => {
+        const allChurnRows = churn?.rows ?? [];
+        const scopedChurnRows =
+          !isRegionalManager && selectedRegion
+            ? allChurnRows.filter((r) => r.region === selectedRegion)
+            : allChurnRows;
+        const activeCount = scopedChurnRows.filter(
+          (r) => r.activityStatus === "active"
+        ).length;
+        const atRiskCount = scopedChurnRows.filter(
+          (r) => r.activityStatus === "at_risk"
+        ).length;
+        const churnedCount = scopedChurnRows.filter(
+          (r) => r.activityStatus === "churned"
+        ).length;
+        const visibleChurn =
+          churnFilter === "all"
+            ? scopedChurnRows
+            : scopedChurnRows.filter((r) => r.activityStatus === churnFilter);
+
+        return (
+          <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm space-y-4 overflow-x-auto">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-sm font-semibold text-slate-900">
+                    Rolling 3-Month Distributor Activity (Churn Watch)
+                  </h2>
+                  {!isRegionalManager && selectedRegion && (
+                    <span className="text-xs bg-amber-100 text-amber-800 px-2 py-0.5 rounded">
+                      Filtered: {selectedRegion}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-500">
+                  Click any distributor to inspect MTD/QTD/YTD sales, collections, and trends
+                </p>
+              </div>
+
+              <div className="no-print flex flex-wrap gap-1.5 text-xs">
+                {(
+                  [
+                    { key: "all", label: `All (${scopedChurnRows.length})` },
+                    { key: "active", label: `Active (${activeCount})` },
+                    { key: "at_risk", label: `At Risk (${atRiskCount})` },
+                    { key: "churned", label: `Churned (${churnedCount})` },
+                  ] as const
+                ).map((btn) => (
+                  <button
+                    key={btn.key}
+                    type="button"
+                    onClick={() => setChurnFilter(btn.key)}
+                    className={`px-2.5 py-1 rounded border font-medium ${
+                      churnFilter === btn.key
+                        ? "bg-slate-900 text-white border-slate-900"
+                        : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+                    }`}
+                  >
+                    {btn.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <table className="w-full text-sm border-collapse">
+              <thead>
+                <tr className="text-left border-b border-slate-200 text-xs text-slate-500">
+                  <th className="py-2">Distributor / Outlet</th>
+                  <th>Region</th>
+                  <th>Territory</th>
+                  <th className="text-right">Active Months</th>
+                  <th>Status</th>
+                  <th className="text-right">Details</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleChurn.slice(0, 50).map((r) => (
+                  <tr key={r.outletId} className="border-b border-slate-100">
+                    <td className="py-2 font-medium text-slate-900">
+                      <Link
+                        to={`/distributor/${r.outletId}`}
+                        className="hover:text-amber-700 hover:underline"
+                      >
+                        {r.outletName}
+                      </Link>
+                    </td>
+                    <td>{r.region}</td>
+                    <td>{r.territory}</td>
+                    <td className="text-right">{r.activeMonthsCount} / 3</td>
+                    <td>
+                      <ActivityStatusBadge status={r.activityStatus} />
+                    </td>
+                    <td className="text-right whitespace-nowrap">
+                      <Link
+                        to={`/distributor/${r.outletId}`}
+                        className="text-xs font-medium text-amber-700 hover:underline"
+                      >
+                        View Details →
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
+                {visibleChurn.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="py-6 text-center text-slate-500">
+                      No distributors match the selected filter.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        );
+      })()}
     </div>
   );
 }

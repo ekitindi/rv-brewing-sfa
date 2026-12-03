@@ -3,6 +3,7 @@ import { ActionTierBadge } from "./ActionTierBadge";
 import KpiCard from "./KpiCard";
 import type {
   CollectionActionTier,
+  DistributorDetailResponse,
   MomAnomalyRep,
   MomSeverity,
   RegionalComparisonResponse,
@@ -137,6 +138,40 @@ export function buildStripFromRepDetail(
   };
 }
 
+export function buildStripFromDistributorDetail(
+  detail: DistributorDetailResponse,
+  scopeBadge?: string | null
+): PerformanceStripData {
+  const { mtd, qtd, ytd } = detail.summary;
+  return {
+    scopeLabel: detail.distributor.name,
+    scopeBadge,
+    quarterLabel: detail.quarter,
+    mtdSalesActual: mtd.salesActual,
+    mtdSalesTarget: mtd.salesTarget,
+    mtdSalesAch: mtd.achievementPct,
+    qtdSalesActual: qtd.salesActual,
+    qtdSalesTarget: qtd.salesTarget,
+    qtdSalesAch: qtd.achievementPct,
+    ytdSalesActual: ytd.salesActual,
+    ytdSalesTarget: ytd.salesTarget,
+    ytdSalesAch: ytd.achievementPct,
+    mtdCollectionsKes: mtd.collectionActual,
+    mtdBilledKes: mtd.collectionTarget ?? 0,
+    mtdCollectionRate: mtd.collectionRate,
+    mtdActionTier: detail.summary.collectionActionTier,
+    qtdCollectionsKes: qtd.collectionActual,
+    qtdBilledKes: qtd.collectionTarget ?? 0,
+    qtdCollectionRate: qtd.collectionRate,
+    salesMomPct: detail.summary.salesMomPct,
+    isSalesMomAnomaly: detail.summary.isSalesMomAnomaly,
+    salesMomSeverity: detail.summary.salesMomSeverity,
+    salesMomReason: detail.summary.salesMomReason,
+    collectionRateMomPct: detail.summary.collectionRateMomPct,
+    collectionRateMomPts: detail.summary.collectionRateMomPts,
+  };
+}
+
 export default function PerformanceKpiStrip({ data }: { data: PerformanceStripData }) {
   const [showAffectedReps, setShowAffectedReps] = useState(false);
   const salesMomPositive = data.salesMomPct !== null && data.salesMomPct >= 0;
@@ -165,30 +200,38 @@ export default function PerformanceKpiStrip({ data }: { data: PerformanceStripDa
         <KpiCard
           label="MTD Sales (Cases)"
           value={`${data.mtdSalesActual.toLocaleString()} cases`}
-          subtitle={`Target: ${data.mtdSalesTarget.toLocaleString()} cases • Ach: ${fmtPct(data.mtdSalesAch)}`}
+          highlight={{ label: "Ach", value: fmtPct(data.mtdSalesAch) }}
+          subtitle={`Target: ${data.mtdSalesTarget.toLocaleString()} cases`}
           accent={accentForPct(data.mtdSalesAch)}
         />
 
         <KpiCard
           label={`${data.quarterLabel} QTD Sales (Cases)`}
           value={`${data.qtdSalesActual.toLocaleString()} cases`}
-          subtitle={`Target: ${data.qtdSalesTarget.toLocaleString()} cases • Ach: ${fmtPct(data.qtdSalesAch)}`}
+          highlight={{ label: "Ach", value: fmtPct(data.qtdSalesAch) }}
+          subtitle={`Target: ${data.qtdSalesTarget.toLocaleString()} cases`}
           accent={accentForPct(data.qtdSalesAch)}
         />
 
         <KpiCard
           label="YTD Sales (Cases)"
           value={`${data.ytdSalesActual.toLocaleString()} cases`}
-          subtitle={`Target: ${data.ytdSalesTarget.toLocaleString()} cases • Ach: ${fmtPct(data.ytdSalesAch)}`}
+          highlight={{ label: "Ach", value: fmtPct(data.ytdSalesAch) }}
+          subtitle={`Target: ${data.ytdSalesTarget.toLocaleString()} cases`}
           accent={accentForPct(data.ytdSalesAch)}
         />
 
         <KpiCard
           label="MTD Collections (KES)"
           value={`KES ${data.mtdCollectionsKes.toLocaleString()}`}
+          highlight={
+            data.mtdBilledKes > 0
+              ? { label: "Rate", value: fmtPct(data.mtdCollectionRate) }
+              : undefined
+          }
           subtitle={
             data.mtdBilledKes > 0
-              ? `Billed: KES ${data.mtdBilledKes.toLocaleString()} • Rate: ${fmtPct(data.mtdCollectionRate)}`
+              ? `Billed: KES ${data.mtdBilledKes.toLocaleString()}`
               : "No billing target in month"
           }
           accent={accentForPct(data.mtdCollectionRate)}
@@ -197,9 +240,14 @@ export default function PerformanceKpiStrip({ data }: { data: PerformanceStripDa
         <KpiCard
           label={`${data.quarterLabel} QTD Collections (KES)`}
           value={`KES ${data.qtdCollectionsKes.toLocaleString()}`}
+          highlight={
+            data.qtdBilledKes > 0
+              ? { label: "Rate", value: fmtPct(data.qtdCollectionRate) }
+              : undefined
+          }
           subtitle={
             data.qtdBilledKes > 0
-              ? `Billed: KES ${data.qtdBilledKes.toLocaleString()} • Rate: ${fmtPct(data.qtdCollectionRate)}`
+              ? `Billed: KES ${data.qtdBilledKes.toLocaleString()}`
               : "No QTD billing in period"
           }
           accent={accentForPct(data.qtdCollectionRate)}

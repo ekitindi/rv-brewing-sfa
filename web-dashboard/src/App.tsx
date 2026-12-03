@@ -6,6 +6,7 @@ import { SyncProvider, useSync } from "./context/SyncContext";
 import { apiFetch } from "./lib/api";
 import AdminPage from "./pages/AdminPage";
 import AppraisalsPage from "./pages/AppraisalsPage";
+import DistributorDetailPage from "./pages/DistributorDetailPage";
 import ExecutiveDashboard from "./pages/ExecutiveDashboard";
 import LoginPage, { defaultRouteForRole } from "./pages/LoginPage";
 import ManagerDashboard from "./pages/ManagerDashboard";
@@ -137,6 +138,27 @@ function AppRoutes() {
             onChangePeriod={handleChangePeriod}
           >
             <RepDetailPage year={period.year} month={period.month} />
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/distributor/:distributorId"
+        element={
+          <ProtectedRoute
+            allowedRoles={[
+              "rep",
+              "regional_manager",
+              "national_manager",
+              "csuite",
+              "admin",
+            ]}
+            year={period.year}
+            month={period.month}
+            availableYears={availableYears}
+            onChangePeriod={handleChangePeriod}
+          >
+            <DistributorDetailPage year={period.year} month={period.month} />
           </ProtectedRoute>
         }
       />

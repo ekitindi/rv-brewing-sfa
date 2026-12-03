@@ -23,6 +23,18 @@ function getFillColor(pct: number | null): string {
   return "#ef4444";
 }
 
+function getTextColorClass(pct: number | null): string {
+  if (pct === null) return "text-slate-600";
+  if (pct >= 0.85) return "text-emerald-700";
+  if (pct >= 0.7) return "text-amber-700";
+  if (pct >= 0.5) return "text-orange-600";
+  return "text-red-600";
+}
+
+// Geographic Kenya outline divided cleanly along shared regional borders (viewBox 0 0 360 400).
+const KENYA_BORDER_PATH =
+  "M38,37 L86,30 L105,40 L130,44 L186,77 L218,70 L259,59 L329,62 L296,102 L296,204 L316,264 L292,286 L263,320 L247,351 L230,373 L175,327 L141,296 L102,265 L83,258 L38,240 L64,207 L38,200 L59,163 L73,113 Z";
+
 const REGION_SHAPES: Array<{
   name: string;
   labelX: number;
@@ -31,21 +43,21 @@ const REGION_SHAPES: Array<{
 }> = [
   {
     name: "Western Kenya",
-    labelX: 88,
-    labelY: 162,
-    path: "M42,88 L112,72 L128,124 L118,176 L132,226 L78,242 L44,205 L36,144 Z",
+    labelX: 83,
+    labelY: 185,
+    path: "M38,37 L86,30 L105,40 L116,74 L120,126 L124,174 L122,226 L102,265 L83,258 L38,240 L64,207 L38,200 L59,163 L73,113 Z",
   },
   {
     name: "Central",
-    labelX: 170,
-    labelY: 168,
-    path: "M128,124 L196,112 L212,172 L198,242 L132,226 L118,176 Z",
+    labelX: 168,
+    labelY: 146,
+    path: "M105,40 L130,44 L186,77 L218,70 L214,124 L210,168 L198,206 L176,222 L144,230 L122,226 L124,174 L120,126 L116,74 Z",
   },
   {
     name: "Eastern Kenya",
     labelX: 256,
-    labelY: 160,
-    path: "M196,112 L258,74 L308,118 L316,204 L276,272 L198,242 L212,172 Z",
+    labelY: 196,
+    path: "M218,70 L259,59 L329,62 L296,102 L296,204 L316,264 L292,286 L263,320 L247,351 L230,373 L175,327 L141,296 L102,265 L122,226 L144,230 L176,222 L198,206 L210,168 L214,124 Z",
   },
 ];
 
@@ -58,7 +70,15 @@ export default function KenyaMap({
   const [hoveredRegion, setHoveredRegion] = useState<string | null>(null);
 
   const regionMap = new Map<string, RegionSummary>();
+  let globalTarget = 0;
+  let globalActual = 0;
+
   for (const row of rows) {
+    const t = Number(row.salesTarget);
+    const a = Number(row.salesActual);
+    globalTarget += t;
+    globalActual += a;
+
     const regionName = row.region?.trim();
     if (!regionName) continue;
     const prev = regionMap.get(regionName) ?? {
@@ -67,15 +87,27 @@ export default function KenyaMap({
       salesActual: 0,
       achievementPct: null,
     };
-    prev.salesTarget += Number(row.salesTarget);
-    prev.salesActual += Number(row.salesActual);
+    prev.salesTarget += t;
+    prev.salesActual += a;
     prev.achievementPct =
       prev.salesTarget > 0 ? prev.salesActual / prev.salesTarget : null;
     regionMap.set(regionName, prev);
   }
 
+  const globalSummary: RegionSummary | null =
+    rows.length > 0
+      ? {
+          name: "Global (All Regions)",
+          salesTarget: globalTarget,
+          salesActual: globalActual,
+          achievementPct: globalTarget > 0 ? globalActual / globalTarget : null,
+        }
+      : null;
+
   const activeName = hoveredRegion ?? selectedRegion;
-  const activeSummary = activeName ? regionMap.get(activeName) ?? null : null;
+  const activeSummary = activeName
+    ? regionMap.get(activeName) ?? null
+    : globalSummary;
 
   const extraRegions = Array.from(regionMap.values()).filter(
     (r) => !REGION_SHAPES.some((s) => s.name === r.name)
@@ -116,16 +148,26 @@ export default function KenyaMap({
       <div className="grid grid-cols-1 md:grid-cols-5 gap-4 items-center">
         <div className="md:col-span-3 flex justify-center">
           <svg
-            viewBox="0 0 360 310"
-            className="w-full max-w-[320px] h-auto select-none"
+            viewBox="0 0 360 400"
+            className="w-full max-w-[300px] h-auto select-none"
             role="img"
             aria-label="Kenya regional performance map"
           >
+            {/* Outer Kenya national border */}
             <path
-              d="M42,88 L112,72 L162,40 L258,74 L308,118 L316,204 L276,272 L222,292 L132,226 L78,242 L44,205 L36,144 Z"
+              d={KENYA_BORDER_PATH}
               fill="#f8fafc"
-              stroke="#cbd5e1"
-              strokeWidth="1.5"
+              stroke="#94a3b8"
+              strokeWidth="2"
+              strokeLinejoin="round"
+            />
+            {/* Decorative Lake Victoria gulf */}
+            <path
+              d="M22,204 L38,200 L64,207 L56,222 L38,240 L20,232 Z"
+              fill="#dbeafe"
+              stroke="#93c5fd"
+              strokeWidth="1"
+              className="pointer-events-none"
             />
             {REGION_SHAPES.map((shape) => {
               const summary = regionMap.get(shape.name);
@@ -144,9 +186,10 @@ export default function KenyaMap({
                   <path
                     d={shape.path}
                     fill={getFillColor(pct)}
-                    fillOpacity={isSelected || isHovered ? 0.95 : 0.8}
+                    fillOpacity={isSelected || isHovered ? 0.96 : 0.82}
                     stroke={isSelected ? "#0f172a" : "#ffffff"}
-                    strokeWidth={isSelected ? 3 : 2}
+                    strokeWidth={isSelected ? 2.8 : 1.8}
+                    strokeLinejoin="round"
                   />
                   <text
                     x={shape.labelX}
@@ -158,53 +201,68 @@ export default function KenyaMap({
                   </text>
                   <text
                     x={shape.labelX}
-                    y={shape.labelY + 10}
+                    y={shape.labelY + 11}
                     textAnchor="middle"
-                    className="fill-slate-950 font-bold text-[12px] pointer-events-none"
+                    className="fill-slate-950 font-bold text-[13px] pointer-events-none"
                   >
-                    {pct !== null ? `${(pct * 100).toFixed(0)}%` : "—"}
+                    {pct !== null ? `${(pct * 100).toFixed(1)}%` : "—"}
                   </text>
                 </g>
               );
             })}
+            {/* Decorative Lake Turkana */}
+            <path
+              d="M103,44 L111,48 L113,84 L106,106 L100,101 L103,72 Z"
+              fill="#dbeafe"
+              fillOpacity="0.85"
+              stroke="#60a5fa"
+              strokeWidth="1"
+              className="pointer-events-none"
+            />
           </svg>
         </div>
 
         <div className="md:col-span-2 space-y-3 text-xs">
           <div className="bg-slate-50 border border-slate-200 rounded p-3">
-            {activeName ? (
-              <>
-                <div className="font-semibold text-slate-900">{activeName}</div>
-                {activeSummary ? (
-                  <dl className="mt-2 space-y-1 text-slate-600">
-                    <div className="flex justify-between">
-                      <dt>Target:</dt>
-                      <dd className="font-medium text-slate-900">
-                        {activeSummary.salesTarget.toLocaleString()} cases
-                      </dd>
-                    </div>
-                    <div className="flex justify-between">
-                      <dt>Actual:</dt>
-                      <dd className="font-medium text-slate-900">
-                        {activeSummary.salesActual.toLocaleString()} cases
-                      </dd>
-                    </div>
-                    <div className="flex justify-between">
-                      <dt>Achievement:</dt>
-                      <dd className="font-bold text-slate-900">
-                        {activeSummary.achievementPct !== null
-                          ? `${(activeSummary.achievementPct * 100).toFixed(1)}%`
-                          : "—"}
-                      </dd>
-                    </div>
-                  </dl>
-                ) : (
-                  <div className="mt-1 text-slate-500">No targets in period</div>
-                )}
-              </>
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-semibold text-slate-900">
+                {activeName ?? "Global (All Regions)"}
+              </div>
+              {!activeName && (
+                <span className="px-1.5 py-0.5 text-[10px] font-medium rounded bg-slate-200 text-slate-700">
+                  National
+                </span>
+              )}
+            </div>
+            {activeSummary ? (
+              <dl className="mt-2 space-y-1 text-slate-600">
+                <div className="flex justify-between">
+                  <dt>Target:</dt>
+                  <dd className="font-medium text-slate-900">
+                    {activeSummary.salesTarget.toLocaleString()} cases
+                  </dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt>Actual:</dt>
+                  <dd className="font-medium text-slate-900">
+                    {activeSummary.salesActual.toLocaleString()} cases
+                  </dd>
+                </div>
+                <div className="flex justify-between items-baseline pt-1 border-t border-slate-200">
+                  <dt className="font-medium text-slate-700">Achievement:</dt>
+                  <dd className={`text-base font-extrabold ${getTextColorClass(activeSummary.achievementPct)}`}>
+                    {activeSummary.achievementPct !== null
+                      ? `${(activeSummary.achievementPct * 100).toFixed(1)}%`
+                      : "—"}
+                  </dd>
+                </div>
+              </dl>
             ) : (
-              <div className="text-slate-500">
-                Hover or click a region on the map to inspect target vs actual.
+              <div className="mt-1 text-slate-500">No targets in period</div>
+            )}
+            {!activeName && (
+              <div className="mt-2 text-[11px] text-slate-500">
+                Hover or click a region on the map to filter.
               </div>
             )}
           </div>

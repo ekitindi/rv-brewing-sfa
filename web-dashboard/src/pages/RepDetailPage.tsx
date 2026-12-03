@@ -9,6 +9,8 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { ActivityStatusBadge } from "../components/ActionTierBadge";
+import CollectionRateTrendsCard from "../components/CollectionRateTrendsCard";
 import PerformanceKpiStrip, {
   buildStripFromRepDetail,
 } from "../components/PerformanceKpiStrip";
@@ -17,6 +19,7 @@ import { useAuth } from "../context/AuthContext";
 import { useSync } from "../context/SyncContext";
 import { apiFetch } from "../lib/api";
 import type {
+  DistributorActivityStatus,
   RegionRecord,
   RepDetailResponse,
   UserProfile,
@@ -38,6 +41,7 @@ export default function RepDetailPage({ year, month }: PeriodProps) {
   const { dataVersion } = useSync();
   const [data, setData] = useState<RepDetailResponse | null>(null);
   const [volumeTrends, setVolumeTrends] = useState<VolumeTrendsResponse | null>(null);
+  const [distFilter, setDistFilter] = useState<DistributorActivityStatus | "all">("all");
   const [repUser, setRepUser] = useState<UserProfile | null>(null);
   const [regions, setRegions] = useState<RegionRecord[]>([]);
   const [showEdit, setShowEdit] = useState(false);
@@ -299,6 +303,11 @@ export default function RepDetailPage({ year, month }: PeriodProps) {
         points={volumeTrends?.points ?? []}
       />
 
+      <CollectionRateTrendsCard
+        scopeLabel={volumeTrends?.scopeLabel ?? data.rep.name}
+        points={volumeTrends?.collectionPoints ?? []}
+      />
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm">
           <h2 className="text-sm font-semibold text-slate-900 mb-3">
@@ -356,10 +365,51 @@ export default function RepDetailPage({ year, month }: PeriodProps) {
         </div>
       </div>
 
-      <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm overflow-x-auto">
-        <h2 className="text-sm font-semibold text-slate-900 mb-3">
-          Distributor Performance &amp; Collections ({data.distributors.length})
-        </h2>
+      <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm space-y-4 overflow-x-auto">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900">
+              Distributor Performance &amp; Collections ({data.distributors.length})
+            </h2>
+            <p className="text-xs text-slate-500">
+              Click any distributor to inspect MTD/QTD/YTD sales, collections, and trends
+            </p>
+          </div>
+
+          <div className="no-print flex flex-wrap gap-1.5 text-xs">
+            {(
+              [
+                { key: "all", label: `All (${data.distributors.length})` },
+                {
+                  key: "active",
+                  label: `Active (${data.distributors.filter((d) => (d.activityStatus ?? "churned") === "active").length})`,
+                },
+                {
+                  key: "at_risk",
+                  label: `At Risk (${data.distributors.filter((d) => d.activityStatus === "at_risk").length})`,
+                },
+                {
+                  key: "churned",
+                  label: `Churned (${data.distributors.filter((d) => (d.activityStatus ?? "churned") === "churned").length})`,
+                },
+              ] as const
+            ).map((btn) => (
+              <button
+                key={btn.key}
+                type="button"
+                onClick={() => setDistFilter(btn.key)}
+                className={`px-2.5 py-1 rounded border font-medium ${
+                  distFilter === btn.key
+                    ? "bg-slate-900 text-white border-slate-900"
+                    : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+                }`}
+              >
+                {btn.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <table className="w-full text-sm border-collapse">
           <thead>
             <tr className="text-left border-b border-slate-200 text-xs text-slate-500">
@@ -370,28 +420,55 @@ export default function RepDetailPage({ year, month }: PeriodProps) {
               <th className="text-right">Billed (KES)</th>
               <th className="text-right">Collected (KES)</th>
               <th className="text-right">Collection Rate</th>
+              <th>Status</th>
+              <th className="text-right">Details</th>
             </tr>
           </thead>
           <tbody>
-            {data.distributors.map((d) => (
-              <tr key={d.distributorId} className="border-b border-slate-100">
-                <td className="py-2 font-medium text-slate-900">{d.distributorName}</td>
-                <td className="text-right">{d.targetCases.toLocaleString()}</td>
-                <td className="text-right font-medium">{d.actualCases.toLocaleString()}</td>
-                <td className="text-right">{fmtPct(d.achievementPct)}</td>
-                <td className="text-right">
-                  {d.salesBilledKes > 0 ? `KES ${d.salesBilledKes.toLocaleString()}` : "—"}
-                </td>
-                <td className="text-right">
-                  {d.collectionsKes > 0 ? `KES ${d.collectionsKes.toLocaleString()}` : "—"}
-                </td>
-                <td className="text-right font-semibold">{fmtPct(d.collectionRate)}</td>
-              </tr>
-            ))}
-            {data.distributors.length === 0 && (
+            {data.distributors
+              .filter(
+                (d) =>
+                  distFilter === "all" || (d.activityStatus ?? "churned") === distFilter
+              )
+              .map((d) => (
+                <tr key={d.distributorId} className="border-b border-slate-100">
+                  <td className="py-2 font-medium text-slate-900">
+                    <Link
+                      to={`/distributor/${d.distributorId}`}
+                      className="hover:text-amber-700 hover:underline"
+                    >
+                      {d.distributorName}
+                    </Link>
+                  </td>
+                  <td className="text-right">{d.targetCases.toLocaleString()}</td>
+                  <td className="text-right font-medium">{d.actualCases.toLocaleString()}</td>
+                  <td className="text-right">{fmtPct(d.achievementPct)}</td>
+                  <td className="text-right">
+                    {d.salesBilledKes > 0 ? `KES ${d.salesBilledKes.toLocaleString()}` : "—"}
+                  </td>
+                  <td className="text-right">
+                    {d.collectionsKes > 0 ? `KES ${d.collectionsKes.toLocaleString()}` : "—"}
+                  </td>
+                  <td className="text-right font-semibold">{fmtPct(d.collectionRate)}</td>
+                  <td>
+                    <ActivityStatusBadge status={d.activityStatus ?? "churned"} />
+                  </td>
+                  <td className="text-right whitespace-nowrap">
+                    <Link
+                      to={`/distributor/${d.distributorId}`}
+                      className="text-xs font-medium text-amber-700 hover:underline"
+                    >
+                      View Details →
+                    </Link>
+                  </td>
+                </tr>
+              ))}
+            {data.distributors.filter(
+              (d) => distFilter === "all" || (d.activityStatus ?? "churned") === distFilter
+            ).length === 0 && (
               <tr>
-                <td colSpan={7} className="py-6 text-center text-slate-500">
-                  No distributor records for this rep in this period.
+                <td colSpan={9} className="py-6 text-center text-slate-500">
+                  No distributor records match the selected filter.
                 </td>
               </tr>
             )}

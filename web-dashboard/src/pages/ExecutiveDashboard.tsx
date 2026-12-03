@@ -11,6 +11,7 @@ import {
   YAxis,
 } from "recharts";
 import { ActivityStatusBadge } from "../components/ActionTierBadge";
+import CollectionRateTrendsCard from "../components/CollectionRateTrendsCard";
 import KenyaMap from "../components/KenyaMap";
 import PerformanceKpiStrip, {
   buildStripFromRegion,
@@ -320,6 +321,12 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
         loading={trendsLoading && !volumeTrends}
       />
 
+      <CollectionRateTrendsCard
+        scopeLabel={volumeTrends?.scopeLabel ?? selectedRegion ?? "Global"}
+        points={volumeTrends?.collectionPoints ?? []}
+        loading={trendsLoading && !volumeTrends}
+      />
+
       {regionalComp && (
         <RegionalComparisonTable
           data={regionalComp}
@@ -483,23 +490,39 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
               <th>Territory</th>
               <th className="text-right">Active Months</th>
               <th>Status</th>
+              <th className="text-right">Details</th>
             </tr>
           </thead>
           <tbody>
             {visibleChurn.slice(0, 50).map((r) => (
               <tr key={r.outletId} className="border-b border-slate-100">
-                <td className="py-2 font-medium text-slate-900">{r.outletName}</td>
+                <td className="py-2 font-medium text-slate-900">
+                  <Link
+                    to={`/distributor/${r.outletId}`}
+                    className="hover:text-amber-700 hover:underline"
+                  >
+                    {r.outletName}
+                  </Link>
+                </td>
                 <td>{r.region}</td>
                 <td>{r.territory}</td>
                 <td className="text-right">{r.activeMonthsCount} / 3</td>
                 <td>
                   <ActivityStatusBadge status={r.activityStatus} />
                 </td>
+                <td className="text-right whitespace-nowrap">
+                  <Link
+                    to={`/distributor/${r.outletId}`}
+                    className="text-xs font-medium text-amber-700 hover:underline"
+                  >
+                    View Details →
+                  </Link>
+                </td>
               </tr>
             ))}
             {visibleChurn.length === 0 && (
               <tr>
-                <td colSpan={5} className="py-6 text-center text-slate-500">
+                <td colSpan={6} className="py-6 text-center text-slate-500">
                   No distributors match the selected filter.
                 </td>
               </tr>

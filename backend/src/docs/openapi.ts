@@ -385,7 +385,7 @@ export const openApiSpec = {
     "/reports/volume-trends": {
       get: {
         tags: ["Reports"],
-        summary: "Month-on-month sales volume trends (role, region, or rep scoped)",
+        summary: "Month-on-month sales volume and collection rate trends (role, region, or rep scoped)",
         parameters: [
           { name: "year", in: "query", schema: { type: "integer" } },
           { name: "month", in: "query", schema: { type: "integer" } },
@@ -394,7 +394,7 @@ export const openApiSpec = {
           { name: "repId", in: "query", schema: { type: "string" } },
           { name: "months", in: "query", schema: { type: "integer", default: 12 } },
         ],
-        responses: { "200": { description: "Monthly volume trend points" } },
+        responses: { "200": { description: "Monthly sales volume (points) and collection rate (collectionPoints) trend points" } },
       },
     },
     "/reports/competitor-intel": {
@@ -458,6 +458,19 @@ export const openApiSpec = {
           { name: "month", in: "query", schema: { type: "integer" } },
         ],
         responses: { "200": { description: "Rep KPIs, SKUs, distributors, weekly sales" } },
+      },
+    },
+    "/reports/distributor-detail/{distributorId}": {
+      get: {
+        tags: ["Reports"],
+        summary: "Detailed distributor performance, MoM volume trend & collection rate trend (RBAC-scoped)",
+        parameters: [
+          { name: "distributorId", in: "path", required: true, schema: { type: "string" } },
+          { name: "year", in: "query", schema: { type: "integer" } },
+          { name: "month", in: "query", schema: { type: "integer" } },
+          { name: "months", in: "query", schema: { type: "integer", default: 12 } },
+        ],
+        responses: { "200": { description: "Distributor KPIs, volume trend, collection rate trend, rep history" } },
       },
     },
     "/reports/appraisals": {

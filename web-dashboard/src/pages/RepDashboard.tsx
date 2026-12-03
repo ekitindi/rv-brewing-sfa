@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   Bar,
   BarChart,
@@ -8,6 +9,8 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { ActivityStatusBadge } from "../components/ActionTierBadge";
+import CollectionRateTrendsCard from "../components/CollectionRateTrendsCard";
 import PerformanceKpiStrip, {
   buildStripFromRepDetail,
 } from "../components/PerformanceKpiStrip";
@@ -16,6 +19,7 @@ import { useAuth } from "../context/AuthContext";
 import { useSync } from "../context/SyncContext";
 import { apiFetch } from "../lib/api";
 import type {
+  DistributorActivityStatus,
   RepDetailResponse,
   RepLeaderboardResponse,
   VolumeTrendsResponse,
@@ -36,6 +40,7 @@ export default function RepDashboard({ year, month }: PeriodProps) {
   const [detail, setDetail] = useState<RepDetailResponse | null>(null);
   const [leaderboard, setLeaderboard] = useState<RepLeaderboardResponse | null>(null);
   const [volumeTrends, setVolumeTrends] = useState<VolumeTrendsResponse | null>(null);
+  const [distFilter, setDistFilter] = useState<DistributorActivityStatus | "all">("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -84,6 +89,21 @@ export default function RepDashboard({ year, month }: PeriodProps) {
       )
     : null;
 
+  const allDistributors = detail?.distributors ?? [];
+  const activeDistCount = allDistributors.filter(
+    (d) => (d.activityStatus ?? "churned") === "active"
+  ).length;
+  const atRiskDistCount = allDistributors.filter(
+    (d) => d.activityStatus === "at_risk"
+  ).length;
+  const churnedDistCount = allDistributors.filter(
+    (d) => (d.activityStatus ?? "churned") === "churned"
+  ).length;
+  const visibleDistributors =
+    distFilter === "all"
+      ? allDistributors
+      : allDistributors.filter((d) => (d.activityStatus ?? "churned") === distFilter);
+
   return (
     <div className="space-y-6">
       <div>
@@ -102,68 +122,131 @@ export default function RepDashboard({ year, month }: PeriodProps) {
         points={volumeTrends?.points ?? []}
       />
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm">
-          <h2 className="text-sm font-semibold text-slate-900 mb-3">
-            My SKU Volumes (Cases)
-          </h2>
-          {detail && detail.skus.some((s) => s.volume > 0) ? (
-            <div className="h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={detail.skus.filter((s) => s.volume > 0)}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                  <XAxis dataKey="skuName" tick={{ fontSize: 10 }} />
-                  <YAxis tick={{ fontSize: 11 }} />
-                  <Tooltip
-                    formatter={(value: number) => `${Number(value).toLocaleString()} cases`}
-                  />
-                  <Bar dataKey="volume" name="Volume (Cases)" fill="#d97706" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          ) : (
-            <div className="h-48 flex items-center justify-center text-sm text-slate-500">
-              No SKU volume recorded for this period.
-            </div>
-          )}
+      <CollectionRateTrendsCard
+        scopeLabel={volumeTrends?.scopeLabel ?? detail?.rep.name ?? "My Territory"}
+        points={volumeTrends?.collectionPoints ?? []}
+      />
+
+      <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm">
+        <h2 className="text-sm font-semibold text-slate-900 mb-3">
+          My SKU Volumes (Cases)
+        </h2>
+        {detail && detail.skus.some((s) => s.volume > 0) ? (
+          <div className="h-64">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={detail.skus.filter((s) => s.volume > 0)}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                <XAxis dataKey="skuName" tick={{ fontSize: 10 }} />
+                <YAxis tick={{ fontSize: 11 }} />
+                <Tooltip
+                  formatter={(value: number) => `${Number(value).toLocaleString()} cases`}
+                />
+                <Bar dataKey="volume" name="Volume (Cases)" fill="#d97706" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        ) : (
+          <div className="h-48 flex items-center justify-center text-sm text-slate-500">
+            No SKU volume recorded for this period.
+          </div>
+        )}
+      </div>
+
+      <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm space-y-4 overflow-x-auto">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900">
+              My Distributors ({allDistributors.length})
+            </h2>
+            <p className="text-xs text-slate-500">
+              Click any distributor to inspect MTD/QTD/YTD sales, collections, and trends
+            </p>
+          </div>
+
+          <div className="no-print flex flex-wrap gap-1.5 text-xs">
+            {(
+              [
+                { key: "all", label: `All (${allDistributors.length})` },
+                { key: "active", label: `Active (${activeDistCount})` },
+                { key: "at_risk", label: `At Risk (${atRiskDistCount})` },
+                { key: "churned", label: `Churned (${churnedDistCount})` },
+              ] as const
+            ).map((btn) => (
+              <button
+                key={btn.key}
+                type="button"
+                onClick={() => setDistFilter(btn.key)}
+                className={`px-2.5 py-1 rounded border font-medium ${
+                  distFilter === btn.key
+                    ? "bg-slate-900 text-white border-slate-900"
+                    : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+                }`}
+              >
+                {btn.label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm overflow-x-auto">
-          <h2 className="text-sm font-semibold text-slate-900 mb-3">
-            My Distributors ({detail?.distributors.length ?? 0})
-          </h2>
-          <table className="w-full text-sm border-collapse">
-            <thead>
-              <tr className="text-left border-b border-slate-200 text-xs text-slate-500">
-                <th className="py-2">Distributor</th>
-                <th className="text-right">Target</th>
-                <th className="text-right">Actual</th>
-                <th className="text-right">Ach %</th>
-                <th className="text-right">Collected (KES)</th>
+        <table className="w-full text-sm border-collapse">
+          <thead>
+            <tr className="text-left border-b border-slate-200 text-xs text-slate-500">
+              <th className="py-2">Distributor</th>
+              <th className="text-right">Target</th>
+              <th className="text-right">Actual</th>
+              <th className="text-right">Ach %</th>
+              <th className="text-right">Billed (KES)</th>
+              <th className="text-right">Collected (KES)</th>
+              <th className="text-right">Col Rate</th>
+              <th>Status</th>
+              <th className="text-right">Details</th>
+            </tr>
+          </thead>
+          <tbody>
+            {visibleDistributors.map((d) => (
+              <tr key={d.distributorId} className="border-b border-slate-100">
+                <td className="py-2 font-medium text-slate-900">
+                  <Link
+                    to={`/distributor/${d.distributorId}`}
+                    className="hover:text-amber-700 hover:underline"
+                  >
+                    {d.distributorName}
+                  </Link>
+                </td>
+                <td className="text-right">{d.targetCases.toLocaleString()}</td>
+                <td className="text-right font-medium">{d.actualCases.toLocaleString()}</td>
+                <td className="text-right font-semibold">{fmtPct(d.achievementPct)}</td>
+                <td className="text-right">
+                  {d.salesBilledKes > 0 ? `KES ${d.salesBilledKes.toLocaleString()}` : "—"}
+                </td>
+                <td className="text-right">
+                  {d.collectionsKes > 0 ? `KES ${d.collectionsKes.toLocaleString()}` : "—"}
+                </td>
+                <td className="text-right font-semibold">{fmtPct(d.collectionRate)}</td>
+                <td>
+                  <ActivityStatusBadge status={d.activityStatus ?? "churned"} />
+                </td>
+                <td className="text-right whitespace-nowrap">
+                  <Link
+                    to={`/distributor/${d.distributorId}`}
+                    className="text-xs font-medium text-amber-700 hover:underline"
+                  >
+                    View Details →
+                  </Link>
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {detail?.distributors.map((d) => (
-                <tr key={d.distributorId} className="border-b border-slate-100">
-                  <td className="py-2 font-medium text-slate-900">{d.distributorName}</td>
-                  <td className="text-right">{d.targetCases.toLocaleString()}</td>
-                  <td className="text-right font-medium">{d.actualCases.toLocaleString()}</td>
-                  <td className="text-right">{fmtPct(d.achievementPct)}</td>
-                  <td className="text-right">
-                    {d.collectionsKes > 0 ? `KES ${d.collectionsKes.toLocaleString()}` : "—"}
-                  </td>
-                </tr>
-              ))}
-              {(!detail || detail.distributors.length === 0) && (
-                <tr>
-                  <td colSpan={5} className="py-6 text-center text-slate-500">
-                    No distributors recorded for this period.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+            ))}
+            {visibleDistributors.length === 0 && (
+              <tr>
+                <td colSpan={9} className="py-6 text-center text-slate-500">
+                  {allDistributors.length === 0
+                    ? "No distributors recorded for this period."
+                    : "No distributors match the selected status filter."}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
       </div>
 
       <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm overflow-x-auto">
