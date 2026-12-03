@@ -11,10 +11,15 @@ import {
 import PerformanceKpiStrip, {
   buildStripFromRepDetail,
 } from "../components/PerformanceKpiStrip";
+import VolumeTrendsCard from "../components/VolumeTrendsCard";
 import { useAuth } from "../context/AuthContext";
 import { useSync } from "../context/SyncContext";
 import { apiFetch } from "../lib/api";
-import type { RepDetailResponse, RepLeaderboardResponse } from "../types/sfa";
+import type {
+  RepDetailResponse,
+  RepLeaderboardResponse,
+  VolumeTrendsResponse,
+} from "../types/sfa";
 
 interface PeriodProps {
   year: number;
@@ -30,6 +35,7 @@ export default function RepDashboard({ year, month }: PeriodProps) {
   const { dataVersion } = useSync();
   const [detail, setDetail] = useState<RepDetailResponse | null>(null);
   const [leaderboard, setLeaderboard] = useState<RepLeaderboardResponse | null>(null);
+  const [volumeTrends, setVolumeTrends] = useState<VolumeTrendsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -41,10 +47,12 @@ export default function RepDashboard({ year, month }: PeriodProps) {
     Promise.all([
       apiFetch<RepDetailResponse>(`/reports/rep-detail/${user.id}${qs}`),
       apiFetch<RepLeaderboardResponse>(`/reports/rep-leaderboard${qs}`),
+      apiFetch<VolumeTrendsResponse>(`/reports/volume-trends${qs}`),
     ])
-      .then(([detRes, lbRes]) => {
+      .then(([detRes, lbRes, trendRes]) => {
         setDetail(detRes);
         setLeaderboard(lbRes);
+        setVolumeTrends(trendRes);
       })
       .catch((err) =>
         setError(err instanceof Error ? err.message : "Failed to load rep dashboard")
@@ -88,6 +96,11 @@ export default function RepDashboard({ year, month }: PeriodProps) {
       </div>
 
       {stripData && <PerformanceKpiStrip data={stripData} />}
+
+      <VolumeTrendsCard
+        scopeLabel={volumeTrends?.scopeLabel ?? detail?.rep.name ?? "My Territory"}
+        points={volumeTrends?.points ?? []}
+      />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm">

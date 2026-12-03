@@ -106,6 +106,11 @@ export const openApiSpec = {
         summary: "Get the currently authenticated user profile",
         responses: { "200": { description: "User profile" } },
       },
+      patch: {
+        tags: ["Auth"],
+        summary: "Update own contact details or password",
+        responses: { "200": { description: "Updated user profile" } },
+      },
     },
     "/users": {
       get: {
@@ -119,20 +124,20 @@ export const openApiSpec = {
       },
       post: {
         tags: ["Users"],
-        summary: "Create a user (admin only)",
+        summary: "Create a user (admin / national_manager)",
         responses: { "201": { description: "Created user" } },
       },
     },
     "/users/{id}": {
       patch: {
         tags: ["Users"],
-        summary: "Update a user or reset password (admin only)",
+        summary: "Update a user or assignment (admin / national_manager / regional_manager for own-region reps)",
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
         responses: { "200": { description: "Updated user" } },
       },
       delete: {
         tags: ["Users"],
-        summary: "Soft-disable a user (admin only)",
+        summary: "Soft-disable a user (admin / national_manager)",
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
         responses: { "200": { description: "User deactivated" } },
       },
@@ -156,6 +161,12 @@ export const openApiSpec = {
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
         responses: { "200": { description: "Updated region" } },
       },
+      delete: {
+        tags: ["Regions"],
+        summary: "Remove an empty region (admin / national_manager)",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+        responses: { "204": { description: "Region removed" }, "409": { description: "Region has linked records" } },
+      },
     },
     "/regions/territories/{id}": {
       patch: {
@@ -163,6 +174,12 @@ export const openApiSpec = {
         summary: "Update or reassign a territory (admin / national_manager)",
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
         responses: { "200": { description: "Updated territory" } },
+      },
+      delete: {
+        tags: ["Regions"],
+        summary: "Remove an unused territory (admin / national_manager)",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+        responses: { "204": { description: "Territory removed" }, "409": { description: "Territory has linked records" } },
       },
     },
     "/regions/{regionId}/territories": {
@@ -346,6 +363,8 @@ export const openApiSpec = {
           { name: "year", in: "query", schema: { type: "integer" } },
           { name: "month", in: "query", schema: { type: "integer" } },
           { name: "activeThreshold", in: "query", schema: { type: "integer", default: 2 } },
+          { name: "regionId", in: "query", schema: { type: "string" } },
+          { name: "region", in: "query", schema: { type: "string" } },
         ],
         responses: { "200": { description: "Outlet activity rollup" } },
       },
@@ -357,8 +376,25 @@ export const openApiSpec = {
         parameters: [
           { name: "year", in: "query", schema: { type: "integer" } },
           { name: "month", in: "query", schema: { type: "integer" } },
+          { name: "regionId", in: "query", schema: { type: "string" } },
+          { name: "region", in: "query", schema: { type: "string" } },
         ],
         responses: { "200": { description: "SKU sell-through rows" } },
+      },
+    },
+    "/reports/volume-trends": {
+      get: {
+        tags: ["Reports"],
+        summary: "Month-on-month sales volume trends (role, region, or rep scoped)",
+        parameters: [
+          { name: "year", in: "query", schema: { type: "integer" } },
+          { name: "month", in: "query", schema: { type: "integer" } },
+          { name: "regionId", in: "query", schema: { type: "string" } },
+          { name: "region", in: "query", schema: { type: "string" } },
+          { name: "repId", in: "query", schema: { type: "string" } },
+          { name: "months", in: "query", schema: { type: "integer", default: 12 } },
+        ],
+        responses: { "200": { description: "Monthly volume trend points" } },
       },
     },
     "/reports/competitor-intel": {

@@ -13,6 +13,8 @@ interface AuthContextValue {
   loading: boolean;
   login: (phone: string, password: string) => Promise<UserProfile>;
   logout: () => Promise<void>;
+  refreshUser: () => Promise<void>;
+  setUserProfile: (profile: UserProfile) => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -47,8 +49,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
   }
 
+  async function refreshUser(): Promise<void> {
+    if (!getToken()) return;
+    const profile = await getCurrentUser();
+    setUser(profile);
+  }
+
+  function setUserProfile(profile: UserProfile): void {
+    setUser(profile);
+  }
+
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout }}>
+    <AuthContext.Provider value={{ user, loading, login, logout, refreshUser, setUserProfile }}>
       {children}
     </AuthContext.Provider>
   );

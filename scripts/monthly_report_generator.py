@@ -7745,6 +7745,31 @@ else:
     prs.slide_width = SLIDE_W
     prs.slide_height = SLIDE_H
 
+    def _resolve_logo_info():
+        candidates = []
+        if CONFIG.get("logo_path"):
+            candidates.append(CONFIG["logo_path"])
+        script_dir = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd()
+        candidates.extend([
+            os.path.join(script_dir, "assets", "rv-brewing-logo.png"),
+            os.path.join(script_dir, "..", "web-dashboard", "public", "rv-brewing-logo.png"),
+        ])
+        for p in candidates:
+            if p and os.path.exists(p):
+                aspect = 191.0 / 183.0
+                try:
+                    from PIL import Image
+                    with Image.open(p) as im:
+                        w, h = im.size
+                        if h > 0:
+                            aspect = w / float(h)
+                except Exception:
+                    pass
+                return p, aspect
+        return None, 1.0
+
+    LOGO_PATH, LOGO_ASPECT = _resolve_logo_info()
+
     # ── Helper: blank slide ────────────────────────────────────
     def add_blank_slide():
         """Add a blank slide (layout index 6 = blank)."""
@@ -7812,6 +7837,14 @@ else:
             p2.font.size = Pt(12)
             p2.font.color.rgb = LBLUE
             p2.font.name = "Arial"
+
+        # Company logo inside top navy bar on the right
+        if LOGO_PATH:
+            logo_h = Inches(0.86)
+            logo_w = int(logo_h * LOGO_ASPECT)
+            logo_left = SLIDE_W - logo_w - Inches(0.35)
+            logo_top = int((Inches(1.1) - logo_h) / 2)
+            slide.shapes.add_picture(LOGO_PATH, logo_left, logo_top, height=logo_h)
 
     # ── Helper: add a text box ─────────────────────────────────
     def add_text_box(slide, left, top, width, height, text, font_size=12,
@@ -7957,39 +7990,47 @@ else:
     bg_shape.fill.fore_color.rgb = NAVY
     bg_shape.line.fill.background()
 
+    cover_text_left = (SLIDE_W - Inches(10)) // 2
+
     # Blue accent strip
-    strip = sl.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0), Inches(3.2), SLIDE_W, Inches(0.06))
+    strip = sl.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0), Inches(3.30), SLIDE_W, Inches(0.06))
     strip.fill.solid()
     strip.fill.fore_color.rgb = BLUE
     strip.line.fill.background()
 
-    # Company name
-    add_text_box(sl, Inches(1.5), Inches(1.5), Inches(10), Inches(0.6),
-                 "RV BREWING", font_size=16, color=LBLUE, bold=True,
-                 alignment=PP_ALIGN.CENTER)
+    # Company logo centered near top (replaces "RV BREWING" text)
+    if LOGO_PATH:
+        cover_logo_h = Inches(1.65)
+        cover_logo_w = int(cover_logo_h * LOGO_ASPECT)
+        cover_logo_left = int((SLIDE_W - cover_logo_w) / 2)
+        sl.shapes.add_picture(LOGO_PATH, cover_logo_left, Inches(0.45), height=cover_logo_h)
+    else:
+        add_text_box(sl, cover_text_left, Inches(1.5), Inches(10), Inches(0.6),
+                     "RV BREWING", font_size=16, color=LBLUE, bold=True,
+                     alignment=PP_ALIGN.CENTER)
 
     # Title
-    add_text_box(sl, Inches(1.5), Inches(2.2), Inches(10), Inches(0.8),
+    add_text_box(sl, cover_text_left, Inches(2.35), Inches(10), Inches(0.8),
                  "SALES PERFORMANCE REPORT", font_size=36, bold=True,
                  color=WHITE, alignment=PP_ALIGN.CENTER)
 
     # Subtitle
-    add_text_box(sl, Inches(1.5), Inches(3.5), Inches(10), Inches(0.5),
+    add_text_box(sl, cover_text_left, Inches(3.55), Inches(10), Inches(0.5),
                  f"{REPORT_LABEL}  •  {QUARTER_LABEL}", font_size=20,
                  color=LBLUE, alignment=PP_ALIGN.CENTER)
 
     # Metadata
-    add_text_box(sl, Inches(1.5), Inches(4.5), Inches(10), Inches(0.4),
+    add_text_box(sl, cover_text_left, Inches(4.55), Inches(10), Inches(0.4),
                  f"QTD Coverage: {QTD_LABEL}", font_size=12,
                  color=RGBColor(0x88, 0xAA, 0xCC), alignment=PP_ALIGN.CENTER)
 
-    add_text_box(sl, Inches(1.5), Inches(5.0), Inches(10), Inches(0.4),
+    add_text_box(sl, cover_text_left, Inches(5.05), Inches(10), Inches(0.4),
                  f"Generated: {datetime.now().strftime('%d %B %Y')}",
                  font_size=11, color=RGBColor(0x88, 0xAA, 0xCC),
                  alignment=PP_ALIGN.CENTER)
 
     # Confidential
-    add_text_box(sl, Inches(1.5), Inches(6.3), Inches(10), Inches(0.3),
+    add_text_box(sl, cover_text_left, Inches(6.30), Inches(10), Inches(0.3),
                  "CONFIDENTIAL — FOR INTERNAL USE ONLY", font_size=10,
                  color=RGBColor(0x66, 0x88, 0xAA), alignment=PP_ALIGN.CENTER)
 

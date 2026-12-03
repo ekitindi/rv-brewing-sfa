@@ -32,6 +32,19 @@ export interface PeriodsResponse {
   latest: { year: number; month: number } | null;
 }
 
+export type MomSeverity = "significant" | "notable" | "normal";
+
+export interface MomAnomalyRep {
+  repId: string;
+  repName: string;
+  regionName: string | null;
+  priorActual: number;
+  currActual: number;
+  momPct: number;
+  severity: "significant" | "notable";
+  reason: string;
+}
+
 export interface AchievementRow {
   repId?: string | null;
   repName?: string | null;
@@ -41,6 +54,11 @@ export interface AchievementRow {
   salesActual: number;
   achievementPct: number | null;
   collectionRate: number | null;
+  priorActual?: number;
+  momPct?: number | null;
+  isMomAnomaly?: boolean;
+  momSeverity?: MomSeverity;
+  momReason?: string | null;
 }
 
 export interface AchievementResponse {
@@ -81,6 +99,10 @@ export interface RegionalMetricsSummary {
   achievementPct: number | null;
   priorActual: number;
   momPct: number | null;
+  isMomAnomaly?: boolean;
+  momSeverity?: MomSeverity;
+  momReason?: string | null;
+  momAnomalyReps?: MomAnomalyRep[];
   qtdTarget: number;
   qtdActual: number;
   qtdAchievementPct: number | null;
@@ -165,6 +187,9 @@ export interface RepDetailResponse {
       collectionRate: number | null;
     };
     salesMomPct?: number | null;
+    isSalesMomAnomaly?: boolean;
+    salesMomSeverity?: MomSeverity;
+    salesMomReason?: string | null;
     collectionRateMomPct?: number | null;
     collectionRateMomPts?: number | null;
     collectionActionTier: CollectionActionTier;
@@ -226,6 +251,22 @@ export interface SkuSellthroughResponse {
   year: number;
   month: number;
   rows: SkuSellthroughRow[];
+}
+
+export interface VolumeTrendPoint {
+  year: number;
+  month: number;
+  label: string;
+  actual: number;
+  target: number;
+  momPct: number | null;
+}
+
+export interface VolumeTrendsResponse {
+  year: number;
+  month: number;
+  scopeLabel: string;
+  points: VolumeTrendPoint[];
 }
 
 export interface CompetitorRollupRow {

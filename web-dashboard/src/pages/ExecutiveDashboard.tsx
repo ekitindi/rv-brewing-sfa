@@ -16,6 +16,7 @@ import PerformanceKpiStrip, {
   buildStripFromRegion,
 } from "../components/PerformanceKpiStrip";
 import RegionalComparisonTable from "../components/RegionalComparisonTable";
+import VolumeTrendsCard from "../components/VolumeTrendsCard";
 import { useSync } from "../context/SyncContext";
 import { apiDownload, apiFetch, exportCsv } from "../lib/api";
 import type {
@@ -25,6 +26,7 @@ import type {
   RegionalComparisonResponse,
   ReportSummaryResponse,
   SkuSellthroughResponse,
+  VolumeTrendsResponse,
 } from "../types/sfa";
 
 interface PeriodProps {
@@ -43,6 +45,8 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
   const [regionalComp, setRegionalComp] = useState<RegionalComparisonResponse | null>(null);
   const [skus, setSkus] = useState<SkuSellthroughResponse | null>(null);
   const [churn, setChurn] = useState<ChurnResponse | null>(null);
+  const [volumeTrends, setVolumeTrends] = useState<VolumeTrendsResponse | null>(null);
+  const [trendsLoading, setTrendsLoading] = useState(false);
   const [selectedRegion, setSelectedRegion] = useState<string | null>(null);
   const [hoveredRegion, setHoveredRegion] = useState<string | null>(null);
   const [churnFilter, setChurnFilter] = useState<DistributorActivityStatus | "all">("all");
@@ -59,14 +63,12 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
       apiFetch<ReportSummaryResponse>(`/reports/summary${qs}`),
       apiFetch<AchievementResponse>(`/reports/achievement${qs}`),
       apiFetch<RegionalComparisonResponse>(`/reports/regional-comparison${qs}`),
-      apiFetch<SkuSellthroughResponse>(`/reports/sku-sellthrough${qs}`),
       apiFetch<ChurnResponse>(`/reports/churn${qs}`),
     ])
-      .then(([sumRes, achRes, regRes, skuRes, churnRes]) => {
+      .then(([sumRes, achRes, regRes, churnRes]) => {
         setSummary(sumRes);
         setAchievement(achRes);
         setRegionalComp(regRes);
-        setSkus(skuRes);
         setChurn(churnRes);
       })
       .catch((err) =>
@@ -75,6 +77,31 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
       .finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [year, month, dataVersion]);
+
+  useEffect(() => {
+    let active = true;
+    const regionQs = selectedRegion ? `&region=${encodeURIComponent(selectedRegion)}` : "";
+    const qs = `?year=${year}&month=${month}${regionQs}`;
+    setTrendsLoading(true);
+    Promise.all([
+      apiFetch<SkuSellthroughResponse>(`/reports/sku-sellthrough${qs}`),
+      apiFetch<VolumeTrendsResponse>(`/reports/volume-trends${qs}`),
+    ])
+      .then(([skuRes, trendRes]) => {
+        if (!active) return;
+        setSkus(skuRes);
+        setVolumeTrends(trendRes);
+      })
+      .catch(() => {
+        // Keep previous SKU/trend data if a transient reload fails.
+      })
+      .finally(() => {
+        if (active) setTrendsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [year, month, selectedRegion, dataVersion]);
 
   async function handlePythonExport(format: "xlsx" | "pptx") {
     setExportStatus(null);
@@ -143,7 +170,17 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
     ? buildStripFromRegion(regionalComp, activeRegionName, scopeBadge)
     : null;
 
-  const periodChartData = summary
+  const periodChartData = stripData
+    ? [
+        { period: "MTD", Target: stripData.mtdSalesTarget, Actual: stripData.mtdSalesActual },
+        {
+          period: `${stripData.quarterLabel} QTD`,
+          Target: stripData.qtdSalesTarget,
+          Actual: stripData.qtdSalesActual,
+        },
+        { period: "YTD", Target: stripData.ytdSalesTarget, Actual: stripData.ytdSalesActual },
+      ]
+    : summary
     ? [
         { period: "MTD", Target: summary.mtd.salesTarget, Actual: summary.mtd.salesActual },
         {
@@ -167,7 +204,10 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
     ? (achievement?.rows ?? []).filter((r) => r.region === selectedRegion)
     : achievement?.rows ?? [];
 
-  const churnRows = churn?.rows ?? [];
+  const allChurnRows = churn?.rows ?? [];
+  const churnRows = selectedRegion
+    ? allChurnRows.filter((r) => r.region === selectedRegion)
+    : allChurnRows;
   const activeCount = churnRows.filter((r) => r.activityStatus === "active").length;
   const atRiskCount = churnRows.filter((r) => r.activityStatus === "at_risk").length;
   const churnedCount = churnRows.filter((r) => r.activityStatus === "churned").length;
@@ -246,9 +286,16 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
         />
 
         <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm">
-          <h2 className="text-sm font-semibold text-slate-900 mb-3">
-            Company Sales: Target vs Actual (Cases)
-          </h2>
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <h2 className="text-sm font-semibold text-slate-900">
+              {activeRegionName ? `${activeRegionName} Sales` : "Company Sales"}: Target vs Actual (Cases)
+            </h2>
+            {activeRegionName && (
+              <span className="text-xs bg-amber-100 text-amber-800 px-2 py-0.5 rounded">
+                {activeRegionName}
+              </span>
+            )}
+          </div>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={periodChartData}>
@@ -267,6 +314,12 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
         </div>
       </div>
 
+      <VolumeTrendsCard
+        scopeLabel={volumeTrends?.scopeLabel ?? selectedRegion ?? "Global"}
+        points={volumeTrends?.points ?? []}
+        loading={trendsLoading && !volumeTrends}
+      />
+
       {regionalComp && (
         <RegionalComparisonTable
           data={regionalComp}
@@ -276,9 +329,16 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
       )}
 
       <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm">
-        <h2 className="text-sm font-semibold text-slate-900 mb-3">
-          Top SKUs Sold (Cases)
-        </h2>
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <h2 className="text-sm font-semibold text-slate-900">
+            Top SKUs Sold (Cases)
+          </h2>
+          {selectedRegion && (
+            <span className="text-xs bg-amber-100 text-amber-800 px-2 py-0.5 rounded">
+              Filtered: {selectedRegion}
+            </span>
+          )}
+        </div>
         {skus && skus.rows.some((s) => s.totalBoxes > 0) ? (
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
@@ -320,6 +380,7 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
               <th className="text-right">Target (Cases)</th>
               <th className="text-right">Actual (Cases)</th>
               <th className="text-right">Ach %</th>
+              <th className="text-right">MoM %</th>
               <th className="text-right">Col Rate</th>
               <th className="text-right">Details</th>
             </tr>
@@ -328,13 +389,32 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
             {repRows.map((r, i) => (
               <tr key={r.repId ?? `${r.repName ?? i}`} className="border-b border-slate-100">
                 <td className="py-2 font-medium text-slate-900">{r.repName ?? "—"}</td>
-                <td>{r.region ?? "—"}</td>
-                <td>{r.territory ?? "—"}</td>
-                <td className="text-right">{r.salesTarget.toLocaleString()}</td>
-                <td className="text-right font-medium">{r.salesActual.toLocaleString()}</td>
-                <td className="text-right font-semibold">{fmtPct(r.achievementPct)}</td>
-                <td className="text-right">{fmtPct(r.collectionRate)}</td>
-                <td className="text-right">
+                <td className="py-2">{r.region ?? "—"}</td>
+                <td className="py-2">{r.territory ?? "—"}</td>
+                <td className="py-2 text-right">{r.salesTarget.toLocaleString()}</td>
+                <td className="py-2 text-right font-medium">{r.salesActual.toLocaleString()}</td>
+                <td className="py-2 text-right font-semibold">{fmtPct(r.achievementPct)}</td>
+                <td className="py-2 text-right whitespace-nowrap">
+                  {r.momPct !== undefined && r.momPct !== null ? (
+                    <span
+                      className={`font-semibold ${
+                        r.momPct >= 0 ? "text-emerald-700" : "text-red-600"
+                      }`}
+                    >
+                      {r.momPct >= 0 ? "+" : ""}
+                      {(r.momPct * 100).toFixed(1)}%
+                      {r.isMomAnomaly && (
+                        <span className="ml-1 px-1 py-0.5 text-[10px] rounded bg-amber-100 text-amber-800 border border-amber-200">
+                          ±35%
+                        </span>
+                      )}
+                    </span>
+                  ) : (
+                    "—"
+                  )}
+                </td>
+                <td className="py-2 text-right">{fmtPct(r.collectionRate)}</td>
+                <td className="py-2 text-right">
                   {r.repId ? (
                     <Link
                       to={`/rep/${r.repId}`}
@@ -355,9 +435,16 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
       <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm space-y-4 overflow-x-auto">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold text-slate-900">
-              Rolling 3-Month Distributor Activity (Churn Watch)
-            </h2>
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-semibold text-slate-900">
+                Rolling 3-Month Distributor Activity (Churn Watch)
+              </h2>
+              {selectedRegion && (
+                <span className="text-xs bg-amber-100 text-amber-800 px-2 py-0.5 rounded">
+                  Filtered: {selectedRegion}
+                </span>
+              )}
+            </div>
             <p className="text-xs text-slate-500">
               Active threshold: &ge; {churn?.activeThreshold ?? 2} active months in window
             </p>

@@ -1,4 +1,8 @@
 import {
+  analyzeMomDrivers,
+  buildAnomalyReps,
+} from "../lib/momAnalysis";
+import {
   classifyCollectionRate,
   classifyDistributorActivity,
   computeOverallAppraisal,
@@ -122,6 +126,71 @@ describe("reportMath helpers", () => {
       expect(computeOverallAppraisal(24, 24, 15).overallRating).toBe("Meets Expectations");
       expect(computeOverallAppraisal(18, 18, 15).overallRating).toBe("Below Expectations");
       expect(computeOverallAppraisal(17.9, 17.9, 4).overallRating).toBe("Unsatisfactory");
+    });
+  });
+
+  describe("MoM anomaly & driver analysis", () => {
+    it("flags >35% decline with lost distributor and SKU driver", () => {
+      const result = analyzeMomDrivers({
+        priorActual: 6130,
+        currActual: 3332,
+        priorDealers: new Map([
+          ["Viceroy Nyeri", 2200],
+          ["Pama Wines", 1500],
+        ]),
+        currDealers: new Map([["Viceroy Nyeri", 1200]]),
+        priorSkus: new Map([["STAR ICE #1", 3200]]),
+        currSkus: new Map([["STAR ICE #1", 2082]]),
+        includeRepNames: false,
+      });
+
+      expect(result.isAnomaly).toBe(true);
+      expect(result.severity).toBe("notable");
+      expect(result.reason).toContain("Notable (>35%)");
+      expect(result.reason).toContain("Lost Pama Wines");
+      expect(result.reason).toContain("STAR ICE #1 down");
+    });
+
+    it("flags >60% spike as significant and includes rep leader when enabled", () => {
+      const result = analyzeMomDrivers({
+        priorActual: 2828,
+        currActual: 5276,
+        priorDealers: new Map([["Alpha Dist", 1000]]),
+        currDealers: new Map([
+          ["Alpha Dist", 1500],
+          ["Beta Wines", 1900],
+        ]),
+        repDeltas: [
+          { repId: "r1", repName: "Agnes Wambui", priorActual: 2828, currActual: 5276 },
+        ],
+        includeRepNames: true,
+      });
+
+      expect(result.isAnomaly).toBe(true);
+      expect(result.severity).toBe("significant");
+      expect(result.reason).toContain("Significant (>60%)");
+      expect(result.reason).toContain("Agnes Wambui");
+      expect(result.reason).toContain("Gained Beta Wines");
+    });
+
+    it("builds anomaly rep list only for swings exceeding ±35% with >500 prior cases", () => {
+      const repMap = new Map([
+        ["r1", { repName: "Rep Spike", regionName: "Central", priorActual: 1000, currActual: 1650 }],
+        ["r2", { repName: "Rep SmallPrior", regionName: "Central", priorActual: 300, currActual: 900 }],
+        ["r3", { repName: "Rep Normal", regionName: "Central", priorActual: 5000, currActual: 4500 }],
+      ]);
+
+      const anomalies = buildAnomalyReps({
+        repMap,
+        priorDealersByRep: new Map(),
+        currDealersByRep: new Map(),
+        priorSkusByRep: new Map(),
+        currSkusByRep: new Map(),
+      });
+
+      expect(anomalies).toHaveLength(1);
+      expect(anomalies[0].repName).toBe("Rep Spike");
+      expect(anomalies[0].severity).toBe("significant");
     });
   });
 });

@@ -87,14 +87,21 @@ export default function Layout({
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col md:flex-row">
-      <aside className="no-print w-full md:w-64 bg-slate-900 text-slate-100 flex flex-col justify-between shrink-0">
+      <aside className="no-print w-full md:w-64 md:sticky md:top-0 md:h-screen md:overflow-y-auto bg-slate-900 text-slate-100 flex flex-col shrink-0">
         <div>
-          <div className="px-5 py-4 border-b border-slate-800">
-            <div className="text-lg font-bold text-amber-400">
-              RV Brewing SFA
-            </div>
-            <div className="text-xs text-slate-400">
-              Sales Force Automation
+          <div className="px-4 py-4 border-b border-slate-800 flex items-center gap-3">
+            <img
+              src="/rv-brewing-logo.png"
+              alt="Rift Valley Brewing Company"
+              className="h-11 w-11 shrink-0 object-contain"
+            />
+            <div className="min-w-0">
+              <div className="text-base font-bold text-amber-400 leading-tight">
+                RV Brewing SFA
+              </div>
+              <div className="text-xs text-slate-400">
+                Sales Force Automation
+              </div>
             </div>
           </div>
 
@@ -131,13 +138,27 @@ export default function Layout({
                 </div>
               )}
             </div>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="w-full text-left px-3 py-1.5 text-xs font-medium rounded bg-slate-800 hover:bg-slate-700 text-slate-200"
-            >
-              Sign Out
-            </button>
+            <div className="flex gap-2">
+              <NavLink
+                to="/profile"
+                className={({ isActive }) =>
+                  `flex-1 text-center px-3 py-1.5 text-xs font-medium rounded border transition-colors ${
+                    isActive
+                      ? "bg-amber-500 text-slate-950 border-amber-500"
+                      : "bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700"
+                  }`
+                }
+              >
+                Edit Profile
+              </NavLink>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="flex-1 text-center px-3 py-1.5 text-xs font-medium rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700"
+              >
+                Sign Out
+              </button>
+            </div>
           </div>
         )}
       </aside>

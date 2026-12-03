@@ -9,6 +9,7 @@ import AppraisalsPage from "./pages/AppraisalsPage";
 import ExecutiveDashboard from "./pages/ExecutiveDashboard";
 import LoginPage, { defaultRouteForRole } from "./pages/LoginPage";
 import ManagerDashboard from "./pages/ManagerDashboard";
+import ProfilePage from "./pages/ProfilePage";
 import RepDashboard from "./pages/RepDashboard";
 import RepDetailPage from "./pages/RepDetailPage";
 import type { PeriodsResponse, UserRole } from "./types/sfa";
@@ -207,6 +208,27 @@ function AppRoutes() {
             onChangePeriod={handleChangePeriod}
           >
             <AdminPage year={period.year} month={period.month} />
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/profile"
+        element={
+          <ProtectedRoute
+            allowedRoles={[
+              "csuite",
+              "national_manager",
+              "regional_manager",
+              "rep",
+              "admin",
+            ]}
+            year={period.year}
+            month={period.month}
+            availableYears={availableYears}
+            onChangePeriod={handleChangePeriod}
+          >
+            <ProfilePage />
           </ProtectedRoute>
         }
       />

@@ -119,11 +119,44 @@ usersRouter.post(
 
 usersRouter.patch(
   "/:id",
-  requireRole("admin", "national_manager"),
+  requireRole("admin", "national_manager", "regional_manager"),
   asyncHandler(async (req: AuthedRequest, res) => {
     const data = updateUserSchema.parse(req.body);
+    const actor = req.user!;
 
-    if (req.user!.role === "national_manager") {
+    if (actor.role === "regional_manager") {
+      const existing = await prisma.user.findUnique({
+        where: { id: req.params.id },
+        select: { id: true, role: true, regionId: true },
+      });
+      if (!existing) {
+        throw new HttpError(404, "User not found");
+      }
+      if (existing.role !== "rep" || existing.regionId !== actor.regionId) {
+        throw new HttpError(
+          403,
+          "Regional managers can only edit sales reps in their own region"
+        );
+      }
+      if (data.role !== undefined && data.role !== "rep") {
+        throw new HttpError(403, "Regional managers cannot change user roles");
+      }
+      if (data.regionId !== undefined && data.regionId !== actor.regionId) {
+        throw new HttpError(403, "Regional managers cannot transfer reps to another region");
+      }
+      if (data.territoryId) {
+        const terr = await prisma.territory.findUnique({
+          where: { id: data.territoryId },
+          select: { id: true, regionId: true },
+        });
+        if (!terr || terr.regionId !== actor.regionId) {
+          throw new HttpError(
+            403,
+            "Regional managers can only assign territories within their own region"
+          );
+        }
+      }
+    } else if (actor.role === "national_manager") {
       const existing = await prisma.user.findUnique({
         where: { id: req.params.id },
         select: { id: true, role: true },
@@ -131,9 +164,9 @@ usersRouter.patch(
       if (!existing) {
         throw new HttpError(404, "User not found");
       }
-      assertNationalManagerTargetAllowed(req.user!.role, existing.role);
+      assertNationalManagerTargetAllowed(actor.role, existing.role);
       if (data.role !== undefined) {
-        assertNationalManagerTargetAllowed(req.user!.role, data.role);
+        assertNationalManagerTargetAllowed(actor.role, data.role);
       }
     }
 

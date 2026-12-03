@@ -16,6 +16,7 @@ jest.mock("../lib/prisma", () => ({
       create: jest.fn(),
       upsert: jest.fn(),
       update: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
       deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
     refreshToken: {
@@ -26,10 +27,12 @@ jest.mock("../lib/prisma", () => ({
     },
     region: {
       findUnique: jest.fn(),
+      findFirst: jest.fn(),
       findMany: jest.fn().mockResolvedValue([]),
       count: jest.fn().mockResolvedValue(0),
       create: jest.fn(),
       update: jest.fn(),
+      delete: jest.fn(),
     },
     territory: {
       findUnique: jest.fn(),
@@ -37,6 +40,7 @@ jest.mock("../lib/prisma", () => ({
       count: jest.fn().mockResolvedValue(0),
       create: jest.fn(),
       update: jest.fn(),
+      delete: jest.fn(),
     },
     sKU: {
       findMany: jest.fn().mockResolvedValue([]),
@@ -78,6 +82,7 @@ jest.mock("../lib/prisma", () => ({
       upsert: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
       delete: jest.fn(),
       deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
@@ -85,6 +90,7 @@ jest.mock("../lib/prisma", () => ({
       findMany: jest.fn().mockResolvedValue([]),
       count: jest.fn().mockResolvedValue(0),
       upsert: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
       deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
     dealerMonthlyPerformance: {
@@ -103,6 +109,7 @@ jest.mock("../lib/prisma", () => ({
       findMany: jest.fn().mockResolvedValue([]),
       count: jest.fn().mockResolvedValue(0),
       upsert: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
       deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
   },
@@ -1262,6 +1269,193 @@ describe("Phase 1 API endpoints", () => {
           }),
         })
       );
+    });
+  });
+
+  describe("Volume Trends, Region Filtering, Territory Deletion & Profile Editing", () => {
+    it("returns MoM volume trends scoped by region, rep, and RBAC", async () => {
+      const csuiteToken = makeToken({ id: ADMIN_ID, role: "csuite" });
+      mockPrisma.region.findFirst.mockResolvedValueOnce({
+        id: REGION_A_ID,
+        name: "Central",
+      });
+      mockPrisma.target.findMany.mockResolvedValueOnce([
+        { year: 2026, month: 9, salesActual: "10000", salesTarget: "12000" },
+        { year: 2026, month: 10, salesActual: "12000", salesTarget: "12000" },
+        { year: 2026, month: 11, salesActual: "14527", salesTarget: "21000" },
+      ]);
+
+      const res = await request(app)
+        .get("/reports/volume-trends?year=2026&month=11&region=Central")
+        .set("Authorization", `Bearer ${csuiteToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.scopeLabel).toBe("Central");
+      expect(res.body.points).toHaveLength(3);
+      expect(res.body.points[1].momPct).toBeCloseTo(0.2);
+
+      // Regional manager cannot query volume trends for a rep in another region
+      const rmToken = makeToken({
+        id: ADMIN_ID,
+        role: "regional_manager",
+        regionId: REGION_A_ID,
+      });
+      mockPrisma.user.findUnique.mockResolvedValueOnce({
+        id: OTHER_REP_ID,
+        name: "Western Rep",
+        regionId: REGION_B_ID,
+      });
+
+      const forbiddenTrend = await request(app)
+        .get(`/reports/volume-trends?year=2026&month=11&repId=${OTHER_REP_ID}`)
+        .set("Authorization", `Bearer ${rmToken}`);
+      expect(forbiddenTrend.status).toBe(403);
+    });
+
+    it("filters SKU sell-through by region for csuite/managers", async () => {
+      const csuiteToken = makeToken({ id: ADMIN_ID, role: "csuite" });
+      mockPrisma.region.findFirst.mockResolvedValueOnce({
+        id: REGION_A_ID,
+        name: "Central",
+      });
+      mockPrisma.skuMonthlyVolume.findMany.mockResolvedValueOnce([
+        {
+          skuId: SKU_ID,
+          volume: "420",
+          sku: { name: "STAR ICE #1", code: "SI-01", uom: "case", unitPrice: "1000" },
+        },
+      ]);
+
+      const skuRes = await request(app)
+        .get("/reports/sku-sellthrough?year=2026&month=11&region=Central")
+        .set("Authorization", `Bearer ${csuiteToken}`);
+
+      expect(skuRes.status).toBe(200);
+      expect(mockPrisma.skuMonthlyVolume.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ regionId: REGION_A_ID }),
+        })
+      );
+      expect(skuRes.body.rows[0].totalBoxes).toBe(420);
+    });
+
+    it("updates own profile via PATCH /auth/me with password verification", async () => {
+      const repToken = makeToken({ id: REP_ID, role: "rep" });
+      const currentHash = await bcrypt.hash("oldpass123", 4);
+
+      mockPrisma.user.findUnique.mockResolvedValueOnce({
+        id: REP_ID,
+        passwordHash: currentHash,
+      });
+
+      const wrongPwRes = await request(app)
+        .patch("/auth/me")
+        .set("Authorization", `Bearer ${repToken}`)
+        .send({ currentPassword: "wrongpass", newPassword: "newpass123" });
+      expect(wrongPwRes.status).toBe(400);
+
+      mockPrisma.user.findUnique.mockResolvedValueOnce({
+        id: REP_ID,
+        passwordHash: currentHash,
+      });
+      mockPrisma.user.update.mockResolvedValueOnce({
+        id: REP_ID,
+        name: "Florence Updated",
+        phone: "0700000010",
+        email: "florence@rvbrewing.local",
+        role: "rep",
+        regionId: REGION_A_ID,
+        territoryId: TERRITORY_ID,
+        region: { id: REGION_A_ID, name: "Central" },
+        territory: { id: TERRITORY_ID, name: "Nyeri" },
+        active: true,
+      });
+
+      const okRes = await request(app)
+        .patch("/auth/me")
+        .set("Authorization", `Bearer ${repToken}`)
+        .send({
+          name: "Florence Updated",
+          email: "florence@rvbrewing.local",
+          currentPassword: "oldpass123",
+          newPassword: "newpass123",
+          role: "admin",
+        });
+
+      expect(okRes.status).toBe(200);
+      expect(okRes.body.name).toBe("Florence Updated");
+      expect(okRes.body.role).toBe("rep");
+    });
+
+    it("allows regional managers to edit reps in their own region only", async () => {
+      const rmToken = makeToken({
+        id: ADMIN_ID,
+        role: "regional_manager",
+        regionId: REGION_A_ID,
+      });
+
+      // Block editing rep from another region
+      mockPrisma.user.findUnique.mockResolvedValueOnce({
+        id: OTHER_REP_ID,
+        role: "rep",
+        regionId: REGION_B_ID,
+      });
+      const crossRegionRes = await request(app)
+        .patch(`/users/${OTHER_REP_ID}`)
+        .set("Authorization", `Bearer ${rmToken}`)
+        .send({ name: "Blocked" });
+      expect(crossRegionRes.status).toBe(403);
+
+      // Allow editing own-region rep and territory in own region
+      mockPrisma.user.findUnique.mockResolvedValueOnce({
+        id: REP_ID,
+        role: "rep",
+        regionId: REGION_A_ID,
+      });
+      mockPrisma.territory.findUnique.mockResolvedValueOnce({
+        id: TERRITORY_ID,
+        regionId: REGION_A_ID,
+      });
+      mockPrisma.user.update.mockResolvedValueOnce({
+        id: REP_ID,
+        name: "Rep Edited By RM",
+        phone: "0700000010",
+        role: "rep",
+        regionId: REGION_A_ID,
+        territoryId: TERRITORY_ID,
+      });
+
+      const okRes = await request(app)
+        .patch(`/users/${REP_ID}`)
+        .set("Authorization", `Bearer ${rmToken}`)
+        .send({ name: "Rep Edited By RM", territoryId: TERRITORY_ID });
+      expect(okRes.status).toBe(200);
+      expect(okRes.body.name).toBe("Rep Edited By RM");
+    });
+
+    it("deletes unused territories and blocks removing territories with linked outlets", async () => {
+      const nmToken = makeToken({ id: ADMIN_ID, role: "national_manager" });
+
+      mockPrisma.territory.findUnique.mockResolvedValueOnce({ id: TERRITORY_ID });
+      mockPrisma.outlet.count.mockResolvedValueOnce(2);
+      mockPrisma.dealerMonthlyPerformance.count.mockResolvedValueOnce(0);
+      mockPrisma.distributorCollectionMonthly.count.mockResolvedValueOnce(0);
+
+      const blockedRes = await request(app)
+        .delete(`/regions/territories/${TERRITORY_ID}`)
+        .set("Authorization", `Bearer ${nmToken}`);
+      expect(blockedRes.status).toBe(409);
+
+      mockPrisma.territory.findUnique.mockResolvedValueOnce({ id: TERRITORY_ID });
+      mockPrisma.outlet.count.mockResolvedValueOnce(0);
+      mockPrisma.dealerMonthlyPerformance.count.mockResolvedValueOnce(0);
+      mockPrisma.distributorCollectionMonthly.count.mockResolvedValueOnce(0);
+      mockPrisma.territory.delete.mockResolvedValueOnce({ id: TERRITORY_ID });
+
+      const deletedRes = await request(app)
+        .delete(`/regions/territories/${TERRITORY_ID}`)
+        .set("Authorization", `Bearer ${nmToken}`);
+      expect(deletedRes.status).toBe(204);
     });
   });
 });

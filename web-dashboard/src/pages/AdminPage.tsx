@@ -49,6 +49,15 @@ export default function AdminPage({ year, month }: PeriodProps) {
   const [editRegionName, setEditRegionName] = useState("");
   const [territoryRegionId, setTerritoryRegionId] = useState("");
   const [newTerritoryName, setNewTerritoryName] = useState("");
+  const [editingTerritoryId, setEditingTerritoryId] = useState<string | null>(null);
+  const [editTerritoryName, setEditTerritoryName] = useState("");
+  const [editTerritoryRegionId, setEditTerritoryRegionId] = useState("");
+  const [assignManagerByRegion, setAssignManagerByRegion] = useState<Record<string, string>>({});
+  const [assignRepByRegion, setAssignRepByRegion] = useState<Record<string, string>>({});
+  const [assignRepTerrByRegion, setAssignRepTerrByRegion] = useState<Record<string, string>>({});
+  const [transferRepId, setTransferRepId] = useState<string | null>(null);
+  const [transferRegionId, setTransferRegionId] = useState("");
+  const [transferTerritoryId, setTransferTerritoryId] = useState("");
 
   // Upsert Target form
   const [tRepId, setTRepId] = useState("");
@@ -223,6 +232,110 @@ export default function AdminPage({ year, month }: PeriodProps) {
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create territory");
+    }
+  }
+
+  async function handleSaveTerritory(e: FormEvent) {
+    e.preventDefault();
+    if (!editingTerritoryId) return;
+    setMessage(null);
+    setError(null);
+    try {
+      await apiFetch(`/regions/territories/${editingTerritoryId}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          name: editTerritoryName,
+          regionId: editTerritoryRegionId,
+        }),
+      });
+      setEditingTerritoryId(null);
+      setMessage("Territory updated.");
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update territory");
+    }
+  }
+
+  async function handleDeleteTerritory(territoryId: string, name: string) {
+    setMessage(null);
+    setError(null);
+    try {
+      await apiFetch(`/regions/territories/${territoryId}`, {
+        method: "DELETE",
+      });
+      setMessage(`Removed territory "${name}".`);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to remove territory");
+    }
+  }
+
+  async function handleDeleteRegion(regionId: string, name: string) {
+    setMessage(null);
+    setError(null);
+    try {
+      await apiFetch(`/regions/${regionId}`, {
+        method: "DELETE",
+      });
+      setMessage(`Removed region "${name}".`);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to remove region");
+    }
+  }
+
+  async function handleAssignManagerToRegion(regionId: string, userId: string | null) {
+    if (!userId) return;
+    setMessage(null);
+    setError(null);
+    try {
+      await apiFetch(`/users/${userId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ regionId, territoryId: null }),
+      });
+      setMessage(regionId ? "Regional manager assigned." : "Regional manager unassigned.");
+      setAssignManagerByRegion((prev) => ({ ...prev, [regionId]: "" }));
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to assign regional manager");
+    }
+  }
+
+  async function handleUnassignManager(userId: string) {
+    setMessage(null);
+    setError(null);
+    try {
+      await apiFetch(`/users/${userId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ regionId: null, territoryId: null }),
+      });
+      setMessage("Regional manager unassigned from region.");
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to unassign regional manager");
+    }
+  }
+
+  async function handleTransferUser(
+    userId: string,
+    regionId: string | null,
+    territoryId: string | null
+  ) {
+    setMessage(null);
+    setError(null);
+    try {
+      await apiFetch(`/users/${userId}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          regionId: regionId || null,
+          territoryId: territoryId || null,
+        }),
+      });
+      setTransferRepId(null);
+      setMessage("Sales rep assignment updated.");
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to transfer sales rep");
     }
   }
 
@@ -418,7 +531,13 @@ export default function AdminPage({ year, month }: PeriodProps) {
             />
             <select
               value={uRole}
-              onChange={(e) => setURole(e.target.value as UserRole)}
+              onChange={(e) => {
+                const nextRole = e.target.value as UserRole;
+                setURole(nextRole);
+                if (nextRole !== "rep") {
+                  setUTerritoryId("");
+                }
+              }}
               className="w-full border border-slate-300 rounded px-3 py-1.5 text-sm bg-white"
             >
               {availableRoles.map((r) => (
@@ -445,10 +564,12 @@ export default function AdminPage({ year, month }: PeriodProps) {
             <select
               value={uTerritoryId}
               onChange={(e) => setUTerritoryId(e.target.value)}
-              disabled={!uRegionId}
+              disabled={!uRegionId || uRole !== "rep"}
               className="w-full border border-slate-300 rounded px-3 py-1.5 text-sm bg-white disabled:bg-slate-100"
             >
-              <option value="">No territory assigned</option>
+              <option value="">
+                {uRole === "rep" ? "No territory assigned" : "N/A for non-rep roles"}
+              </option>
               {territoryOptions.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.name}
@@ -631,38 +752,346 @@ export default function AdminPage({ year, month }: PeriodProps) {
 
           <div className="lg:col-span-2 space-y-4">
             {regions.map((reg) => {
-              const managers = (reg.users ?? []).filter(
-                (u) => u.role === "regional_manager"
-              );
-              const reps = (reg.users ?? []).filter((u) => u.role === "rep");
+              const allManagers = users.filter((u) => u.role === "regional_manager");
+              const allReps = users.filter((u) => u.role === "rep");
+              const managers = allManagers.filter((u) => u.regionId === reg.id);
+              const assignableManagers = allManagers.filter((u) => u.regionId !== reg.id);
+              const repsInRegion = allReps.filter((u) => u.regionId === reg.id);
+              const transferableReps = allReps.filter((u) => u.regionId !== reg.id);
+              const selectedMgrId = assignManagerByRegion[reg.id] ?? "";
+              const selectedRepId = assignRepByRegion[reg.id] ?? "";
+              const selectedRepTerrId = assignRepTerrByRegion[reg.id] ?? "";
+
               return (
                 <div
                   key={reg.id}
-                  className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm space-y-2"
+                  className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm space-y-3"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-base font-semibold text-slate-900">
-                      {reg.name}
-                    </h3>
-                    <span className="text-xs text-slate-500">
-                      {reg.territories.length} territories • {reps.length} reps
-                    </span>
-                  </div>
-                  <div className="text-xs text-slate-600">
-                    <strong>Regional Manager(s):</strong>{" "}
-                    {managers.length > 0
-                      ? managers.map((m) => m.name).join(", ")
-                      : "None assigned"}
-                  </div>
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {reg.territories.map((t) => (
-                      <span
-                        key={t.id}
-                        className="px-2 py-0.5 text-xs rounded bg-slate-100 text-slate-700 border border-slate-200"
-                      >
-                        {t.name}
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-base font-semibold text-slate-900">
+                        {reg.name}
+                      </h3>
+                      <span className="text-xs text-slate-500">
+                        {reg.territories.length} territories • {repsInRegion.length} reps
                       </span>
-                    ))}
+                    </div>
+                    <div className="flex items-center gap-2 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditRegionId(reg.id);
+                          setEditRegionName(reg.name);
+                        }}
+                        className="text-slate-700 hover:underline font-medium"
+                      >
+                        Rename
+                      </button>
+                      {reg.territories.length === 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteRegion(reg.id, reg.name)}
+                          className="text-red-600 hover:underline font-medium"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Regional Manager assignment & transfer */}
+                  <div className="bg-slate-50 rounded border border-slate-200 p-2.5 space-y-2">
+                    <div className="text-xs font-semibold text-slate-700">
+                      Regional Manager(s)
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {managers.length > 0 ? (
+                        managers.map((m) => (
+                          <span
+                            key={m.id}
+                            className="inline-flex items-center gap-1.5 px-2 py-0.5 text-xs rounded bg-white border border-slate-300 text-slate-800"
+                          >
+                            {m.name}
+                            <button
+                              type="button"
+                              title="Unassign manager from region"
+                              onClick={() => void handleUnassignManager(m.id)}
+                              className="text-red-600 hover:text-red-800 font-bold"
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))
+                      ) : (
+                        <span className="text-xs text-slate-500">None assigned</span>
+                      )}
+                    </div>
+                    {assignableManagers.length > 0 && (
+                      <div className="flex flex-wrap gap-2 items-center">
+                        <select
+                          value={selectedMgrId}
+                          onChange={(e) =>
+                            setAssignManagerByRegion((prev) => ({
+                              ...prev,
+                              [reg.id]: e.target.value,
+                            }))
+                          }
+                          className="border border-slate-300 rounded px-2 py-1 text-xs bg-white"
+                        >
+                          <option value="">Assign / transfer manager...</option>
+                          {assignableManagers.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.name} ({m.region?.name ?? "Unassigned"})
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={!selectedMgrId}
+                          onClick={() => void handleAssignManagerToRegion(reg.id, selectedMgrId)}
+                          className="px-2.5 py-1 text-xs font-medium rounded bg-slate-800 text-white hover:bg-slate-900 disabled:opacity-40"
+                        >
+                          Assign Manager
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Territories list with edit / move / remove */}
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-semibold text-slate-700">Territories</div>
+                    {reg.territories.length > 0 ? (
+                      <div className="divide-y divide-slate-100 border border-slate-200 rounded">
+                        {reg.territories.map((t) => {
+                          const terrReps = repsInRegion.filter((r) => r.territoryId === t.id);
+                          const isEditingThis = editingTerritoryId === t.id;
+                          return (
+                            <div key={t.id} className="p-2 text-xs space-y-2">
+                              {isEditingThis ? (
+                                <form
+                                  onSubmit={handleSaveTerritory}
+                                  className="flex flex-wrap items-center gap-2"
+                                >
+                                  <input
+                                    type="text"
+                                    value={editTerritoryName}
+                                    onChange={(e) => setEditTerritoryName(e.target.value)}
+                                    required
+                                    className="border border-slate-300 rounded px-2 py-1 text-xs"
+                                  />
+                                  <select
+                                    value={editTerritoryRegionId}
+                                    onChange={(e) => setEditTerritoryRegionId(e.target.value)}
+                                    className="border border-slate-300 rounded px-2 py-1 text-xs bg-white"
+                                  >
+                                    {regions.map((opt) => (
+                                      <option key={opt.id} value={opt.id}>
+                                        {opt.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <button
+                                    type="submit"
+                                    className="px-2.5 py-1 rounded bg-amber-600 text-white font-medium"
+                                  >
+                                    Save
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingTerritoryId(null)}
+                                    className="px-2 py-1 text-slate-500 hover:underline"
+                                  >
+                                    Cancel
+                                  </button>
+                                </form>
+                              ) : (
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div>
+                                    <span className="font-medium text-slate-800">{t.name}</span>
+                                    <span className="text-slate-500 ml-2">
+                                      ({terrReps.length > 0
+                                        ? terrReps.map((r) => r.name).join(", ")
+                                        : "No rep assigned"})
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingTerritoryId(t.id);
+                                        setEditTerritoryName(t.name);
+                                        setEditTerritoryRegionId(reg.id);
+                                      }}
+                                      className="text-slate-700 hover:underline font-medium"
+                                    >
+                                      Edit / Move
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDeleteTerritory(t.id, t.name)}
+                                      className="text-red-600 hover:underline font-medium"
+                                    >
+                                      Remove
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="text-xs text-slate-500">No territories in this region.</div>
+                    )}
+                  </div>
+
+                  {/* Sales Reps in Region & quick transfer */}
+                  <div className="space-y-2 pt-1">
+                    <div className="text-xs font-semibold text-slate-700">
+                      Sales Reps &amp; Transfers
+                    </div>
+                    {repsInRegion.length > 0 && (
+                      <div className="space-y-1.5">
+                        {repsInRegion.map((rep) => {
+                          const isTransferring = transferRepId === rep.id;
+                          const transferTerrOptions =
+                            regions.find((r) => r.id === transferRegionId)?.territories ?? [];
+                          return (
+                            <div
+                              key={rep.id}
+                              className="text-xs bg-slate-50 border border-slate-200 rounded px-2.5 py-1.5 space-y-1.5"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                  <span className="font-medium text-slate-900">{rep.name}</span>
+                                  <span className="text-slate-500 ml-1.5">
+                                    • {rep.territory?.name ?? "No territory"}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (isTransferring) {
+                                        setTransferRepId(null);
+                                      } else {
+                                        setTransferRepId(rep.id);
+                                        setTransferRegionId(rep.regionId ?? reg.id);
+                                        setTransferTerritoryId(rep.territoryId ?? "");
+                                      }
+                                    }}
+                                    className="text-amber-700 hover:underline font-medium"
+                                  >
+                                    {isTransferring ? "Cancel" : "Reassign / Transfer"}
+                                  </button>
+                                </div>
+                              </div>
+
+                              {isTransferring && (
+                                <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-200">
+                                  <select
+                                    value={transferRegionId}
+                                    onChange={(e) => {
+                                      setTransferRegionId(e.target.value);
+                                      setTransferTerritoryId("");
+                                    }}
+                                    className="border border-slate-300 rounded px-2 py-1 text-xs bg-white"
+                                  >
+                                    <option value="">Unassigned Region</option>
+                                    {regions.map((opt) => (
+                                      <option key={opt.id} value={opt.id}>
+                                        {opt.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <select
+                                    value={transferTerritoryId}
+                                    onChange={(e) => setTransferTerritoryId(e.target.value)}
+                                    disabled={!transferRegionId}
+                                    className="border border-slate-300 rounded px-2 py-1 text-xs bg-white disabled:bg-slate-100"
+                                  >
+                                    <option value="">No territory</option>
+                                    {transferTerrOptions.map((t) => (
+                                      <option key={t.id} value={t.id}>
+                                        {t.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void handleTransferUser(
+                                        rep.id,
+                                        transferRegionId || null,
+                                        transferTerritoryId || null
+                                      )
+                                    }
+                                    className="px-2.5 py-1 rounded bg-amber-600 text-white font-medium"
+                                  >
+                                    Save Transfer
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {transferableReps.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <select
+                          value={selectedRepId}
+                          onChange={(e) =>
+                            setAssignRepByRegion((prev) => ({
+                              ...prev,
+                              [reg.id]: e.target.value,
+                            }))
+                          }
+                          className="border border-slate-300 rounded px-2 py-1 text-xs bg-white"
+                        >
+                          <option value="">Transfer rep into {reg.name}...</option>
+                          {transferableReps.map((r) => (
+                            <option key={r.id} value={r.id}>
+                              {r.name} ({r.region?.name ?? "Unassigned"})
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={selectedRepTerrId}
+                          onChange={(e) =>
+                            setAssignRepTerrByRegion((prev) => ({
+                              ...prev,
+                              [reg.id]: e.target.value,
+                            }))
+                          }
+                          className="border border-slate-300 rounded px-2 py-1 text-xs bg-white"
+                        >
+                          <option value="">Optional territory</option>
+                          {reg.territories.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.name}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={!selectedRepId}
+                          onClick={() => {
+                            void handleTransferUser(
+                              selectedRepId,
+                              reg.id,
+                              selectedRepTerrId || null
+                            );
+                            setAssignRepByRegion((prev) => ({ ...prev, [reg.id]: "" }));
+                            setAssignRepTerrByRegion((prev) => ({ ...prev, [reg.id]: "" }));
+                          }}
+                          className="px-2.5 py-1 text-xs font-medium rounded bg-slate-800 text-white hover:bg-slate-900 disabled:opacity-40"
+                        >
+                          Transfer Rep Here
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               );

@@ -19,6 +19,14 @@ const refreshSchema = z.object({
   refreshToken: z.string().trim().min(1, "refreshToken is required"),
 });
 
+const updateOwnProfileSchema = z.object({
+  name: z.string().trim().min(1, "name cannot be empty").optional(),
+  phone: z.string().trim().min(1, "phone cannot be empty").optional(),
+  email: z.string().trim().email().optional().nullable(),
+  currentPassword: z.string().min(1).optional(),
+  newPassword: z.string().min(8, "newPassword must be at least 8 characters").optional(),
+});
+
 function hashRefreshToken(rawToken: string): string {
   return crypto.createHash("sha256").update(rawToken).digest("hex");
 }
@@ -182,6 +190,8 @@ authRouter.get(
         role: true,
         regionId: true,
         territoryId: true,
+        region: { select: { id: true, name: true } },
+        territory: { select: { id: true, name: true } },
         active: true,
         externalId: true,
         createdAt: true,
@@ -194,5 +204,60 @@ authRouter.get(
     }
 
     return res.json(user);
+  })
+);
+
+authRouter.patch(
+  "/me",
+  requireAuth,
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const data = updateOwnProfileSchema.parse(req.body);
+
+    const existing = await prisma.user.findUnique({
+      where: { id: req.user!.id },
+      select: { id: true, passwordHash: true },
+    });
+    if (!existing) {
+      throw new HttpError(404, "User not found");
+    }
+
+    let nextPasswordHash: string | undefined;
+    if (data.newPassword !== undefined) {
+      if (!data.currentPassword) {
+        throw new HttpError(400, "currentPassword is required to set a new password");
+      }
+      const valid = await bcrypt.compare(data.currentPassword, existing.passwordHash);
+      if (!valid) {
+        throw new HttpError(400, "Current password is incorrect");
+      }
+      nextPasswordHash = await bcrypt.hash(data.newPassword, 10);
+    }
+
+    const updated = await prisma.user.update({
+      where: { id: req.user!.id },
+      data: {
+        ...(data.name !== undefined ? { name: data.name } : {}),
+        ...(data.phone !== undefined ? { phone: data.phone } : {}),
+        ...(data.email !== undefined ? { email: data.email } : {}),
+        ...(nextPasswordHash !== undefined ? { passwordHash: nextPasswordHash } : {}),
+      },
+      select: {
+        id: true,
+        name: true,
+        phone: true,
+        email: true,
+        role: true,
+        regionId: true,
+        territoryId: true,
+        region: { select: { id: true, name: true } },
+        territory: { select: { id: true, name: true } },
+        active: true,
+        externalId: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+
+    return res.json(updated);
   })
 );

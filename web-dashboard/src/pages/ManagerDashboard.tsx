@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Bar,
@@ -15,12 +15,16 @@ import PerformanceKpiStrip, {
   buildStripFromRegion,
 } from "../components/PerformanceKpiStrip";
 import RegionalComparisonTable from "../components/RegionalComparisonTable";
+import VolumeTrendsCard from "../components/VolumeTrendsCard";
 import { useAuth } from "../context/AuthContext";
 import { useSync } from "../context/SyncContext";
 import { apiFetch } from "../lib/api";
 import type {
   AchievementResponse,
   RegionalComparisonResponse,
+  RegionRecord,
+  UserProfile,
+  VolumeTrendsResponse,
 } from "../types/sfa";
 
 interface PeriodProps {
@@ -37,32 +41,132 @@ export default function ManagerDashboard({ year, month }: PeriodProps) {
   const { dataVersion } = useSync();
   const [achievement, setAchievement] = useState<AchievementResponse | null>(null);
   const [regionalComp, setRegionalComp] = useState<RegionalComparisonResponse | null>(null);
+  const [volumeTrends, setVolumeTrends] = useState<VolumeTrendsResponse | null>(null);
+  const [trendsLoading, setTrendsLoading] = useState(false);
+  const [repUsers, setRepUsers] = useState<UserProfile[]>([]);
+  const [regions, setRegions] = useState<RegionRecord[]>([]);
   const [selectedRegion, setSelectedRegion] = useState<string | null>(null);
   const [hoveredRegion, setHoveredRegion] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // Inline Rep Profile Editor state (for regional_manager / national_manager / admin)
+  const [editingRepId, setEditingRepId] = useState<string | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editPhone, setEditPhone] = useState("");
+  const [editEmail, setEditEmail] = useState("");
+  const [editPassword, setEditPassword] = useState("");
+  const [editTerritoryId, setEditTerritoryId] = useState("");
+  const [editActive, setEditActive] = useState(true);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editMsg, setEditMsg] = useState<string | null>(null);
+  const [editErr, setEditErr] = useState<string | null>(null);
+
   const isRegionalManager = user?.role === "regional_manager";
+  const canEditReps =
+    user?.role === "regional_manager" ||
+    user?.role === "national_manager" ||
+    user?.role === "admin";
   const userRegionName = user?.region?.name ?? null;
+
+  const loadRosterData = useCallback(async () => {
+    const qs = `?year=${year}&month=${month}`;
+    const calls: [
+      Promise<AchievementResponse>,
+      Promise<RegionalComparisonResponse>,
+      Promise<UserProfile[]>,
+      Promise<RegionRecord[]>,
+    ] = [
+      apiFetch<AchievementResponse>(`/reports/achievement${qs}`),
+      apiFetch<RegionalComparisonResponse>(`/reports/regional-comparison${qs}`),
+      canEditReps ? apiFetch<UserProfile[]>("/users?role=rep") : Promise.resolve([]),
+      canEditReps ? apiFetch<RegionRecord[]>("/regions") : Promise.resolve([]),
+    ];
+    const [achRes, regRes, usersRes, regionsRes] = await Promise.all(calls);
+    setAchievement(achRes);
+    setRegionalComp(regRes);
+    setRepUsers(usersRes);
+    setRegions(regionsRes);
+  }, [year, month, canEditReps]);
 
   useEffect(() => {
     setLoading((prev) => prev || !regionalComp);
     setError(null);
-    const qs = `?year=${year}&month=${month}`;
-    Promise.all([
-      apiFetch<AchievementResponse>(`/reports/achievement${qs}`),
-      apiFetch<RegionalComparisonResponse>(`/reports/regional-comparison${qs}`),
-    ])
-      .then(([achRes, regRes]) => {
-        setAchievement(achRes);
-        setRegionalComp(regRes);
-      })
+    loadRosterData()
       .catch((err) =>
         setError(err instanceof Error ? err.message : "Failed to load manager data")
       )
       .finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [year, month, dataVersion]);
+  }, [loadRosterData, dataVersion]);
+
+  const effectiveTrendRegion =
+    selectedRegion ?? (isRegionalManager ? userRegionName : null);
+
+  useEffect(() => {
+    let active = true;
+    const regionQs = effectiveTrendRegion
+      ? `&region=${encodeURIComponent(effectiveTrendRegion)}`
+      : "";
+    setTrendsLoading(true);
+    apiFetch<VolumeTrendsResponse>(
+      `/reports/volume-trends?year=${year}&month=${month}${regionQs}`
+    )
+      .then((res) => {
+        if (active) setVolumeTrends(res);
+      })
+      .catch(() => {
+        // Keep previous trends on transient failure.
+      })
+      .finally(() => {
+        if (active) setTrendsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [year, month, effectiveTrendRegion, dataVersion]);
+
+  function openEditRep(repId: string) {
+    const u = repUsers.find((item) => item.id === repId);
+    if (!u) return;
+    setEditingRepId(u.id);
+    setEditName(u.name);
+    setEditPhone(u.phone);
+    setEditEmail(u.email ?? "");
+    setEditPassword("");
+    setEditTerritoryId(u.territoryId ?? "");
+    setEditActive(u.active ?? true);
+    setEditMsg(null);
+    setEditErr(null);
+  }
+
+  async function handleSaveRep(e: FormEvent) {
+    e.preventDefault();
+    if (!editingRepId) return;
+    setEditSaving(true);
+    setEditMsg(null);
+    setEditErr(null);
+    try {
+      await apiFetch(`/users/${editingRepId}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          name: editName,
+          phone: editPhone,
+          email: editEmail.trim() ? editEmail.trim() : null,
+          territoryId: editTerritoryId || null,
+          active: editActive,
+          ...(editPassword.trim().length >= 8 ? { password: editPassword } : {}),
+        }),
+      });
+      setEditMsg(`Updated profile for ${editName}.`);
+      setEditingRepId(null);
+      await loadRosterData();
+    } catch (err) {
+      setEditErr(err instanceof Error ? err.message : "Failed to update rep profile");
+    } finally {
+      setEditSaving(false);
+    }
+  }
 
   if (loading) return <div className="text-sm text-slate-600">Loading manager dashboard...</div>;
   if (error) {
@@ -110,6 +214,37 @@ export default function ManagerDashboard({ year, month }: PeriodProps) {
     Actual: reg.salesActual,
   }));
 
+  const selectedRegionSummary = selectedRegion
+    ? regionalComp?.regions.find((r) => r.regionName === selectedRegion) ?? null
+    : null;
+
+  const selectedRegionPeriodData = selectedRegionSummary && regionalComp
+    ? [
+        {
+          period: "MTD",
+          Target: selectedRegionSummary.salesTarget,
+          Actual: selectedRegionSummary.salesActual,
+        },
+        {
+          period: `${regionalComp.quarter} QTD`,
+          Target: selectedRegionSummary.qtdTarget,
+          Actual: selectedRegionSummary.qtdActual,
+        },
+        {
+          period: "YTD",
+          Target: selectedRegionSummary.ytdTarget,
+          Actual: selectedRegionSummary.ytdActual,
+        },
+      ]
+    : null;
+
+  const editingRepObj = editingRepId
+    ? repUsers.find((u) => u.id === editingRepId) ?? null
+    : null;
+  const editingRepTerritories = editingRepObj?.regionId
+    ? regions.find((r) => r.id === editingRepObj.regionId)?.territories ?? []
+    : [];
+
   return (
     <div className="space-y-6">
       <div>
@@ -134,10 +269,35 @@ export default function ManagerDashboard({ year, month }: PeriodProps) {
         />
 
         <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm">
-          <h2 className="text-sm font-semibold text-slate-900 mb-3">
-            Regional Comparison: MTD Target vs Actual (Cases)
-          </h2>
-          {regionalChartData.length > 0 ? (
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <h2 className="text-sm font-semibold text-slate-900">
+              {selectedRegion
+                ? `${selectedRegion} Sales: Target vs Actual (Cases)`
+                : "Regional Comparison: MTD Target vs Actual (Cases)"}
+            </h2>
+            {selectedRegion && (
+              <span className="text-xs bg-amber-100 text-amber-800 px-2 py-0.5 rounded">
+                {selectedRegion}
+              </span>
+            )}
+          </div>
+          {selectedRegionPeriodData ? (
+            <div className="h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={selectedRegionPeriodData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                  <XAxis dataKey="period" tick={{ fontSize: 12 }} />
+                  <YAxis tick={{ fontSize: 11 }} />
+                  <Tooltip
+                    formatter={(value: number) => `${Number(value).toLocaleString()} cases`}
+                  />
+                  <Legend />
+                  <Bar dataKey="Target" fill="#94a3b8" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="Actual" fill="#d97706" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          ) : regionalChartData.length > 0 ? (
             <div className="h-64">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={regionalChartData}>
@@ -161,12 +321,127 @@ export default function ManagerDashboard({ year, month }: PeriodProps) {
         </div>
       </div>
 
+      <VolumeTrendsCard
+        scopeLabel={volumeTrends?.scopeLabel ?? effectiveTrendRegion ?? "Global"}
+        points={volumeTrends?.points ?? []}
+        loading={trendsLoading && !volumeTrends}
+      />
+
       {regionalComp && (
         <RegionalComparisonTable
           data={regionalComp}
           selectedRegion={selectedRegion}
           onSelectRegion={setSelectedRegion}
         />
+      )}
+
+      {editMsg && (
+        <div className="text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded p-3">
+          {editMsg}
+        </div>
+      )}
+      {editErr && (
+        <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded p-3">
+          {editErr}
+        </div>
+      )}
+
+      {editingRepId && (
+        <form
+          onSubmit={handleSaveRep}
+          className="bg-white rounded-lg border border-amber-300 p-4 shadow-sm space-y-3"
+        >
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-slate-900">
+              Edit Sales Rep Profile — {editingRepObj?.name}
+            </h3>
+            <button
+              type="button"
+              onClick={() => setEditingRepId(null)}
+              className="text-xs text-slate-500 hover:underline"
+            >
+              Cancel
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs text-slate-600 mb-1">Full Name</label>
+              <input
+                type="text"
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                required
+                className="w-full border border-slate-300 rounded px-3 py-1.5 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-600 mb-1">Phone</label>
+              <input
+                type="text"
+                value={editPhone}
+                onChange={(e) => setEditPhone(e.target.value)}
+                required
+                className="w-full border border-slate-300 rounded px-3 py-1.5 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-600 mb-1">Email (optional)</label>
+              <input
+                type="email"
+                value={editEmail}
+                onChange={(e) => setEditEmail(e.target.value)}
+                className="w-full border border-slate-300 rounded px-3 py-1.5 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-600 mb-1">Territory</label>
+              <select
+                value={editTerritoryId}
+                onChange={(e) => setEditTerritoryId(e.target.value)}
+                className="w-full border border-slate-300 rounded px-3 py-1.5 text-sm bg-white"
+              >
+                <option value="">Unassigned</option>
+                {editingRepTerritories.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs text-slate-600 mb-1">
+                Reset Password (min 8 chars, optional)
+              </label>
+              <input
+                type="password"
+                value={editPassword}
+                onChange={(e) => setEditPassword(e.target.value)}
+                minLength={editPassword ? 8 : undefined}
+                placeholder="Leave blank to keep"
+                className="w-full border border-slate-300 rounded px-3 py-1.5 text-sm"
+              />
+            </div>
+            <div className="flex items-end pb-1.5">
+              <label className="inline-flex items-center gap-2 text-sm text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={editActive}
+                  onChange={(e) => setEditActive(e.target.checked)}
+                />
+                Active account
+              </label>
+            </div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="submit"
+              disabled={editSaving}
+              className="px-4 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-sm font-medium rounded disabled:opacity-50"
+            >
+              {editSaving ? "Saving..." : "Save Rep Profile"}
+            </button>
+          </div>
+        </form>
       )}
 
       <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm overflow-x-auto">
@@ -191,39 +466,73 @@ export default function ManagerDashboard({ year, month }: PeriodProps) {
               <th className="text-right">Target (Cases)</th>
               <th className="text-right">Actual (Cases)</th>
               <th className="text-right">Achievement</th>
+              <th className="text-right">MoM %</th>
               <th className="text-right">Collection Rate</th>
               <th className="text-right">Details</th>
             </tr>
           </thead>
           <tbody>
-            {filteredRepRows.map((r, i) => (
-              <tr key={r.repId ?? `${r.repName ?? i}`} className="border-b border-slate-100">
-                <td className="py-2 font-medium text-slate-900">{r.repName ?? "—"}</td>
-                <td>{r.region ?? "—"}</td>
-                <td>{r.territory ?? "—"}</td>
-                <td className="text-right">{Number(r.salesTarget).toLocaleString()}</td>
-                <td className="text-right font-medium">
-                  {Number(r.salesActual).toLocaleString()}
-                </td>
-                <td className="text-right font-semibold">{fmtPct(r.achievementPct)}</td>
-                <td className="text-right">{fmtPct(r.collectionRate)}</td>
-                <td className="text-right">
-                  {r.repId ? (
-                    <Link
-                      to={`/rep/${r.repId}`}
-                      className="text-xs font-medium text-amber-700 hover:underline"
-                    >
-                      View Details →
-                    </Link>
-                  ) : (
-                    "—"
-                  )}
-                </td>
-              </tr>
-            ))}
+            {filteredRepRows.map((r, i) => {
+              const editable = Boolean(
+                canEditReps && r.repId && repUsers.some((u) => u.id === r.repId)
+              );
+              return (
+                <tr key={r.repId ?? `${r.repName ?? i}`} className="border-b border-slate-100">
+                  <td className="py-2 font-medium text-slate-900">{r.repName ?? "—"}</td>
+                  <td className="py-2">{r.region ?? "—"}</td>
+                  <td className="py-2">{r.territory ?? "—"}</td>
+                  <td className="py-2 text-right">{Number(r.salesTarget).toLocaleString()}</td>
+                  <td className="py-2 text-right font-medium">
+                    {Number(r.salesActual).toLocaleString()}
+                  </td>
+                  <td className="py-2 text-right font-semibold">{fmtPct(r.achievementPct)}</td>
+                  <td className="py-2 text-right whitespace-nowrap">
+                    {r.momPct !== undefined && r.momPct !== null ? (
+                      <span
+                        className={`font-semibold ${
+                          r.momPct >= 0 ? "text-emerald-700" : "text-red-600"
+                        }`}
+                      >
+                        {r.momPct >= 0 ? "+" : ""}
+                        {(r.momPct * 100).toFixed(1)}%
+                        {r.isMomAnomaly && (
+                          <span className="ml-1 px-1 py-0.5 text-[10px] rounded bg-amber-100 text-amber-800 border border-amber-200">
+                            ±35%
+                          </span>
+                        )}
+                      </span>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                  <td className="py-2 text-right">{fmtPct(r.collectionRate)}</td>
+                  <td className="py-2 text-right whitespace-nowrap space-x-2">
+                    {editable && r.repId && (
+                      <button
+                        type="button"
+                        onClick={() => openEditRep(r.repId!)}
+                        className="text-xs font-medium text-slate-700 hover:underline"
+                      >
+                        Edit
+                      </button>
+                    )}
+                    {r.repId ? (
+                      <Link
+                        to={`/rep/${r.repId}`}
+                        className="text-xs font-medium text-amber-700 hover:underline"
+                      >
+                        View Details →
+                      </Link>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
             {filteredRepRows.length === 0 && (
               <tr>
-                <td colSpan={8} className="py-6 text-center text-slate-500">
+                <td colSpan={9} className="py-6 text-center text-slate-500">
                   No rep rows in this period.
                 </td>
               </tr>

@@ -41,7 +41,12 @@ export default function LoginPage() {
           onSubmit={handleSubmit}
           className="bg-white p-6 rounded-xl shadow border border-slate-200 space-y-4"
         >
-          <div>
+          <div className="text-center">
+            <img
+              src="/rv-brewing-logo.png"
+              alt="Rift Valley Brewing Company"
+              className="h-20 w-20 mx-auto object-contain mb-3"
+            />
             <div className="text-xs font-semibold uppercase tracking-wider text-amber-600">
               RV Brewing
             </div>

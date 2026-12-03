@@ -1,7 +1,10 @@
+import { useState } from "react";
 import { ActionTierBadge } from "./ActionTierBadge";
 import KpiCard from "./KpiCard";
 import type {
   CollectionActionTier,
+  MomAnomalyRep,
+  MomSeverity,
   RegionalComparisonResponse,
   RegionalMetricsSummary,
   RepDetailResponse,
@@ -28,6 +31,10 @@ export interface PerformanceStripData {
   qtdBilledKes: number;
   qtdCollectionRate: number | null;
   salesMomPct: number | null;
+  isSalesMomAnomaly?: boolean;
+  salesMomSeverity?: MomSeverity;
+  salesMomReason?: string | null;
+  momAnomalyReps?: MomAnomalyRep[];
   collectionRateMomPct: number | null;
   collectionRateMomPts: number | null;
 }
@@ -86,6 +93,10 @@ export function buildStripFromRegion(
     qtdBilledKes: source.qtdSalesBilledKes,
     qtdCollectionRate: source.qtdCollectionRate,
     salesMomPct: source.momPct,
+    isSalesMomAnomaly: source.isMomAnomaly,
+    salesMomSeverity: source.momSeverity,
+    salesMomReason: source.momReason,
+    momAnomalyReps: source.momAnomalyReps,
     collectionRateMomPct: source.collectionRateMomPct,
     collectionRateMomPts: source.collectionRateMomPts,
   };
@@ -118,15 +129,20 @@ export function buildStripFromRepDetail(
     qtdBilledKes: qtd.collectionTarget ?? 0,
     qtdCollectionRate: qtd.collectionRate,
     salesMomPct: detail.summary.salesMomPct ?? null,
+    isSalesMomAnomaly: detail.summary.isSalesMomAnomaly,
+    salesMomSeverity: detail.summary.salesMomSeverity,
+    salesMomReason: detail.summary.salesMomReason,
     collectionRateMomPct: detail.summary.collectionRateMomPct ?? null,
     collectionRateMomPts: detail.summary.collectionRateMomPts ?? null,
   };
 }
 
 export default function PerformanceKpiStrip({ data }: { data: PerformanceStripData }) {
+  const [showAffectedReps, setShowAffectedReps] = useState(false);
   const salesMomPositive = data.salesMomPct !== null && data.salesMomPct >= 0;
   const colMomPositive =
     data.collectionRateMomPts !== null && data.collectionRateMomPts >= 0;
+  const anomalyReps = data.momAnomalyReps ?? [];
 
   return (
     <div className="space-y-2.5">
@@ -189,45 +205,111 @@ export default function PerformanceKpiStrip({ data }: { data: PerformanceStripDa
           accent={accentForPct(data.qtdCollectionRate)}
         />
 
-        <div className="bg-white rounded-lg border border-slate-200 border-l-4 border-l-slate-600 p-4 shadow-sm flex flex-col justify-between">
-          <div className="text-xs font-medium uppercase tracking-wide text-slate-500">
-            MoM Growth / Decline
-          </div>
-          <div className="mt-2 grid grid-cols-2 gap-3">
-            <div>
-              <div className="text-[11px] text-slate-500">Sales (Cases)</div>
-              <div
-                className={`text-lg font-bold ${
-                  data.salesMomPct === null
-                    ? "text-slate-400"
-                    : salesMomPositive
-                    ? "text-emerald-700"
-                    : "text-red-600"
-                }`}
-              >
-                {fmtSignedPct(data.salesMomPct)}
+        <div
+          className={`bg-white rounded-lg border border-slate-200 border-l-4 ${
+            data.isSalesMomAnomaly
+              ? salesMomPositive
+                ? "border-l-emerald-600"
+                : "border-l-red-500"
+              : "border-l-slate-600"
+          } p-4 shadow-sm flex flex-col justify-between`}
+        >
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                MoM Growth / Decline
+              </div>
+              {data.isSalesMomAnomaly && (
+                <span
+                  className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border ${
+                    salesMomPositive
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      : "bg-red-50 text-red-700 border-red-200"
+                  }`}
+                >
+                  ±35% Swing
+                </span>
+              )}
+            </div>
+            <div className="mt-2 grid grid-cols-2 gap-3">
+              <div>
+                <div className="text-[11px] text-slate-500">Sales (Cases)</div>
+                <div
+                  className={`text-lg font-bold ${
+                    data.salesMomPct === null
+                      ? "text-slate-400"
+                      : salesMomPositive
+                      ? "text-emerald-700"
+                      : "text-red-600"
+                  }`}
+                >
+                  {fmtSignedPct(data.salesMomPct)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-slate-500">Collection Rate</div>
+                <div
+                  className={`text-lg font-bold ${
+                    data.collectionRateMomPts === null
+                      ? "text-slate-400"
+                      : colMomPositive
+                      ? "text-emerald-700"
+                      : "text-red-600"
+                  }`}
+                >
+                  {fmtSignedPts(data.collectionRateMomPts)}
+                </div>
+                {data.collectionRateMomPct !== null && (
+                  <div className="text-[11px] text-slate-500">
+                    ({fmtSignedPct(data.collectionRateMomPct)} rel)
+                  </div>
+                )}
               </div>
             </div>
-            <div>
-              <div className="text-[11px] text-slate-500">Collection Rate</div>
-              <div
-                className={`text-lg font-bold ${
-                  data.collectionRateMomPts === null
-                    ? "text-slate-400"
-                    : colMomPositive
-                    ? "text-emerald-700"
-                    : "text-red-600"
-                }`}
-              >
-                {fmtSignedPts(data.collectionRateMomPts)}
-              </div>
-              {data.collectionRateMomPct !== null && (
-                <div className="text-[11px] text-slate-500">
-                  ({fmtSignedPct(data.collectionRateMomPct)} rel)
+          </div>
+
+          {(data.salesMomReason || anomalyReps.length > 0) && (
+            <div className="mt-2.5 pt-2 border-t border-slate-100 space-y-1.5">
+              {data.salesMomReason && (
+                <p className="text-[11px] leading-snug text-slate-600">
+                  {data.salesMomReason}
+                </p>
+              )}
+              {anomalyReps.length > 0 && (
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setShowAffectedReps((v) => !v)}
+                    className="text-[11px] font-semibold text-amber-700 hover:underline"
+                  >
+                    {showAffectedReps
+                      ? "Hide ±35% rep drivers"
+                      : `${anomalyReps.length} rep${anomalyReps.length > 1 ? "s" : ""} with >35% MoM change ▾`}
+                  </button>
+                  {showAffectedReps && (
+                    <ul className="mt-1.5 space-y-1 max-h-36 overflow-y-auto pr-1">
+                      {anomalyReps.map((r) => (
+                        <li
+                          key={r.repId}
+                          className="text-[11px] leading-snug bg-slate-50 rounded px-2 py-1 border border-slate-200"
+                        >
+                          <span className="font-semibold text-slate-800">{r.repName}</span>{" "}
+                          <span
+                            className={`font-semibold ${
+                              r.momPct >= 0 ? "text-emerald-700" : "text-red-600"
+                            }`}
+                          >
+                            ({fmtSignedPct(r.momPct)})
+                          </span>
+                          <span className="text-slate-600"> — {r.reason}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               )}
             </div>
-          </div>
+          )}
         </div>
       </div>
     </div>

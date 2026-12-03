@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
   Bar,
@@ -12,10 +12,16 @@ import {
 import PerformanceKpiStrip, {
   buildStripFromRepDetail,
 } from "../components/PerformanceKpiStrip";
+import VolumeTrendsCard from "../components/VolumeTrendsCard";
 import { useAuth } from "../context/AuthContext";
 import { useSync } from "../context/SyncContext";
 import { apiFetch } from "../lib/api";
-import type { RepDetailResponse } from "../types/sfa";
+import type {
+  RegionRecord,
+  RepDetailResponse,
+  UserProfile,
+  VolumeTrendsResponse,
+} from "../types/sfa";
 
 interface PeriodProps {
   year: number;
@@ -31,21 +37,97 @@ export default function RepDetailPage({ year, month }: PeriodProps) {
   const { user } = useAuth();
   const { dataVersion } = useSync();
   const [data, setData] = useState<RepDetailResponse | null>(null);
+  const [volumeTrends, setVolumeTrends] = useState<VolumeTrendsResponse | null>(null);
+  const [repUser, setRepUser] = useState<UserProfile | null>(null);
+  const [regions, setRegions] = useState<RegionRecord[]>([]);
+  const [showEdit, setShowEdit] = useState(false);
+  const [editName, setEditName] = useState("");
+  const [editPhone, setEditPhone] = useState("");
+  const [editEmail, setEditEmail] = useState("");
+  const [editRegionId, setEditRegionId] = useState("");
+  const [editTerritoryId, setEditTerritoryId] = useState("");
+  const [editPassword, setEditPassword] = useState("");
+  const [editSaving, setEditSaving] = useState(false);
+  const [editMsg, setEditMsg] = useState<string | null>(null);
+  const [editErr, setEditErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const canManageRep =
+    user?.role === "admin" ||
+    user?.role === "national_manager" ||
+    user?.role === "regional_manager";
+  const canTransferRegion =
+    user?.role === "admin" || user?.role === "national_manager";
+
+  const loadRepDetail = useCallback(async () => {
+    if (!repId) return;
+    const qs = `?year=${year}&month=${month}`;
+    const [detRes, trendRes, usersRes, regsRes] = await Promise.all([
+      apiFetch<RepDetailResponse>(`/reports/rep-detail/${repId}${qs}`),
+      apiFetch<VolumeTrendsResponse>(`/reports/volume-trends${qs}&repId=${repId}`),
+      canManageRep ? apiFetch<UserProfile[]>("/users?role=rep") : Promise.resolve([]),
+      canManageRep ? apiFetch<RegionRecord[]>("/regions") : Promise.resolve([]),
+    ]);
+    setData(detRes);
+    setVolumeTrends(trendRes);
+    const foundUser = usersRes.find((u) => u.id === repId) ?? null;
+    setRepUser(foundUser);
+    setRegions(regsRes);
+  }, [repId, year, month, canManageRep]);
 
   useEffect(() => {
     if (!repId) return;
     setLoading((prev) => prev || !data);
     setError(null);
-    apiFetch<RepDetailResponse>(`/reports/rep-detail/${repId}?year=${year}&month=${month}`)
-      .then((res) => setData(res))
+    loadRepDetail()
       .catch((err) =>
         setError(err instanceof Error ? err.message : "Failed to load rep details")
       )
       .finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repId, year, month, dataVersion]);
+  }, [loadRepDetail, dataVersion]);
+
+  function openEditForm() {
+    if (!repUser) return;
+    setEditName(repUser.name);
+    setEditPhone(repUser.phone);
+    setEditEmail(repUser.email ?? "");
+    setEditRegionId(repUser.regionId ?? "");
+    setEditTerritoryId(repUser.territoryId ?? "");
+    setEditPassword("");
+    setEditMsg(null);
+    setEditErr(null);
+    setShowEdit(true);
+  }
+
+  async function handleSaveRepProfile(e: FormEvent) {
+    e.preventDefault();
+    if (!repId) return;
+    setEditSaving(true);
+    setEditMsg(null);
+    setEditErr(null);
+    try {
+      await apiFetch(`/users/${repId}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          name: editName,
+          phone: editPhone,
+          email: editEmail.trim() ? editEmail.trim() : null,
+          ...(canTransferRegion ? { regionId: editRegionId || null } : {}),
+          territoryId: editTerritoryId || null,
+          ...(editPassword.trim().length >= 8 ? { password: editPassword } : {}),
+        }),
+      });
+      setEditMsg("Sales rep profile updated.");
+      setShowEdit(false);
+      await loadRepDetail();
+    } catch (err) {
+      setEditErr(err instanceof Error ? err.message : "Failed to update rep profile");
+    } finally {
+      setEditSaving(false);
+    }
+  }
 
   if (loading) return <div className="text-sm text-slate-600">Loading rep details...</div>;
   if (error || !data) {
@@ -70,21 +152,152 @@ export default function RepDetailPage({ year, month }: PeriodProps) {
     data.rep.region ? `Region: ${data.rep.region}` : null
   );
 
+  const editTerritoryOptions =
+    regions.find((r) => r.id === editRegionId)?.territories ?? [];
+
   return (
     <div className="space-y-6">
-      <div>
-        <Link to={backPath} className="text-xs font-medium text-amber-700 hover:underline">
-          ← Back to overview
-        </Link>
-        <h1 className="text-2xl font-bold text-slate-900 mt-1">{data.rep.name}</h1>
-        <p className="text-sm text-slate-500">
-          Region: <strong className="text-slate-700">{data.rep.region ?? "Unassigned"}</strong>
-          {" • "}Territory:{" "}
-          <strong className="text-slate-700">{data.rep.territory ?? "Unassigned"}</strong>
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <Link to={backPath} className="text-xs font-medium text-amber-700 hover:underline">
+            ← Back to overview
+          </Link>
+          <h1 className="text-2xl font-bold text-slate-900 mt-1">{data.rep.name}</h1>
+          <p className="text-sm text-slate-500">
+            Region: <strong className="text-slate-700">{data.rep.region ?? "Unassigned"}</strong>
+            {" • "}Territory:{" "}
+            <strong className="text-slate-700">{data.rep.territory ?? "Unassigned"}</strong>
+          </p>
+        </div>
+
+        {canManageRep && repUser && (
+          <button
+            type="button"
+            onClick={() => (showEdit ? setShowEdit(false) : openEditForm())}
+            className="no-print px-3 py-1.5 text-xs font-medium rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-700"
+          >
+            {showEdit ? "Close Editor" : "Edit Rep Profile"}
+          </button>
+        )}
       </div>
 
+      {editMsg && (
+        <div className="text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded p-3">
+          {editMsg}
+        </div>
+      )}
+      {editErr && (
+        <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded p-3">
+          {editErr}
+        </div>
+      )}
+
+      {showEdit && repUser && (
+        <form
+          onSubmit={handleSaveRepProfile}
+          className="bg-white rounded-lg border border-amber-300 p-4 shadow-sm space-y-3"
+        >
+          <h2 className="text-sm font-semibold text-slate-900">
+            Edit Sales Rep Profile
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs text-slate-600 mb-1">Full Name</label>
+              <input
+                type="text"
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                required
+                className="w-full border border-slate-300 rounded px-3 py-1.5 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-600 mb-1">Phone</label>
+              <input
+                type="text"
+                value={editPhone}
+                onChange={(e) => setEditPhone(e.target.value)}
+                required
+                className="w-full border border-slate-300 rounded px-3 py-1.5 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-600 mb-1">Email (optional)</label>
+              <input
+                type="email"
+                value={editEmail}
+                onChange={(e) => setEditEmail(e.target.value)}
+                className="w-full border border-slate-300 rounded px-3 py-1.5 text-sm"
+              />
+            </div>
+            {canTransferRegion && (
+              <div>
+                <label className="block text-xs text-slate-600 mb-1">Region</label>
+                <select
+                  value={editRegionId}
+                  onChange={(e) => {
+                    setEditRegionId(e.target.value);
+                    setEditTerritoryId("");
+                  }}
+                  className="w-full border border-slate-300 rounded px-3 py-1.5 text-sm bg-white"
+                >
+                  <option value="">Unassigned</option>
+                  {regions.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <div>
+              <label className="block text-xs text-slate-600 mb-1">Territory</label>
+              <select
+                value={editTerritoryId}
+                onChange={(e) => setEditTerritoryId(e.target.value)}
+                disabled={!editRegionId}
+                className="w-full border border-slate-300 rounded px-3 py-1.5 text-sm bg-white disabled:bg-slate-100"
+              >
+                <option value="">Unassigned</option>
+                {editTerritoryOptions.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs text-slate-600 mb-1">
+                New Password (optional)
+              </label>
+              <input
+                type="password"
+                value={editPassword}
+                onChange={(e) => setEditPassword(e.target.value)}
+                minLength={editPassword ? 8 : undefined}
+                placeholder="Leave blank to keep"
+                className="w-full border border-slate-300 rounded px-3 py-1.5 text-sm"
+              />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="submit"
+              disabled={editSaving}
+              className="px-4 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-sm font-medium rounded disabled:opacity-50"
+            >
+              {editSaving ? "Saving..." : "Save Changes"}
+            </button>
+          </div>
+        </form>
+      )}
+
       <PerformanceKpiStrip data={stripData} />
+
+      <VolumeTrendsCard
+        scopeLabel={volumeTrends?.scopeLabel ?? data.rep.name}
+        points={volumeTrends?.points ?? []}
+      />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm">
