@@ -358,7 +358,7 @@ export const openApiSpec = {
     "/reports/churn": {
       get: {
         tags: ["Reports"],
-        summary: "Rolling 3-month distributor/outlet activity and churn status",
+        summary: "Rolling 3-month distributor/outlet activity, status, and MTD sales/collection metrics",
         parameters: [
           { name: "year", in: "query", schema: { type: "integer" } },
           { name: "month", in: "query", schema: { type: "integer" } },
@@ -366,7 +366,7 @@ export const openApiSpec = {
           { name: "regionId", in: "query", schema: { type: "string" } },
           { name: "region", in: "query", schema: { type: "string" } },
         ],
-        responses: { "200": { description: "Outlet activity rollup" } },
+        responses: { "200": { description: "Outlet activity rollup with MTD target, actual, achievement, billing, collections, and collection rate" } },
       },
     },
     "/reports/sku-sellthrough": {

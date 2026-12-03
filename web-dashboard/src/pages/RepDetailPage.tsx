@@ -413,15 +413,16 @@ export default function RepDetailPage({ year, month }: PeriodProps) {
         <table className="w-full text-sm border-collapse">
           <thead>
             <tr className="text-left border-b border-slate-200 text-xs text-slate-500">
-              <th className="py-2">Distributor</th>
-              <th className="text-right">Target (Cases)</th>
-              <th className="text-right">Actual (Cases)</th>
-              <th className="text-right">Achievement</th>
-              <th className="text-right">Billed (KES)</th>
-              <th className="text-right">Collected (KES)</th>
-              <th className="text-right">Collection Rate</th>
-              <th>Status</th>
-              <th className="text-right">Details</th>
+              <th className="py-2 pr-2.5 whitespace-nowrap">Distributor</th>
+              <th className="px-2.5 text-right whitespace-nowrap">Target (Cases)</th>
+              <th className="px-2.5 text-right whitespace-nowrap">Actual (Cases)</th>
+              <th className="px-2.5 text-right whitespace-nowrap">Achievement</th>
+              <th className="px-2.5 text-right whitespace-nowrap">Billed (KES)</th>
+              <th className="px-2.5 text-right whitespace-nowrap">Collected (KES)</th>
+              <th className="px-2.5 text-right whitespace-nowrap">Col Rate</th>
+              <th className="px-2.5 text-right whitespace-nowrap">Active Months</th>
+              <th className="px-2.5 text-left whitespace-nowrap">Status</th>
+              <th className="pl-2.5 text-right whitespace-nowrap">Details</th>
             </tr>
           </thead>
           <tbody>
@@ -432,7 +433,7 @@ export default function RepDetailPage({ year, month }: PeriodProps) {
               )
               .map((d) => (
                 <tr key={d.distributorId} className="border-b border-slate-100">
-                  <td className="py-2 font-medium text-slate-900">
+                  <td className="py-2 pr-2.5 font-medium text-slate-900">
                     <Link
                       to={`/distributor/${d.distributorId}`}
                       className="hover:text-amber-700 hover:underline"
@@ -440,20 +441,21 @@ export default function RepDetailPage({ year, month }: PeriodProps) {
                       {d.distributorName}
                     </Link>
                   </td>
-                  <td className="text-right">{d.targetCases.toLocaleString()}</td>
-                  <td className="text-right font-medium">{d.actualCases.toLocaleString()}</td>
-                  <td className="text-right">{fmtPct(d.achievementPct)}</td>
-                  <td className="text-right">
+                  <td className="px-2.5 text-right whitespace-nowrap">{d.targetCases.toLocaleString()}</td>
+                  <td className="px-2.5 text-right font-medium whitespace-nowrap">{d.actualCases.toLocaleString()}</td>
+                  <td className="px-2.5 text-right whitespace-nowrap">{fmtPct(d.achievementPct)}</td>
+                  <td className="px-2.5 text-right whitespace-nowrap">
                     {d.salesBilledKes > 0 ? `KES ${d.salesBilledKes.toLocaleString()}` : "—"}
                   </td>
-                  <td className="text-right">
+                  <td className="px-2.5 text-right whitespace-nowrap">
                     {d.collectionsKes > 0 ? `KES ${d.collectionsKes.toLocaleString()}` : "—"}
                   </td>
-                  <td className="text-right font-semibold">{fmtPct(d.collectionRate)}</td>
-                  <td>
+                  <td className="px-2.5 text-right font-semibold whitespace-nowrap">{fmtPct(d.collectionRate)}</td>
+                  <td className="px-2.5 text-right whitespace-nowrap">{d.activeMonthsCount ?? 0} / 3</td>
+                  <td className="px-2.5 text-left whitespace-nowrap">
                     <ActivityStatusBadge status={d.activityStatus ?? "churned"} />
                   </td>
-                  <td className="text-right whitespace-nowrap">
+                  <td className="pl-2.5 text-right whitespace-nowrap">
                     <Link
                       to={`/distributor/${d.distributorId}`}
                       className="text-xs font-medium text-amber-700 hover:underline"
@@ -467,7 +469,7 @@ export default function RepDetailPage({ year, month }: PeriodProps) {
               (d) => distFilter === "all" || (d.activityStatus ?? "churned") === distFilter
             ).length === 0 && (
               <tr>
-                <td colSpan={9} className="py-6 text-center text-slate-500">
+                <td colSpan={10} className="py-6 text-center text-slate-500">
                   No distributor records match the selected filter.
                 </td>
               </tr>

@@ -281,6 +281,12 @@ export interface ChurnRow {
   outletType: string;
   region: string;
   territory: string;
+  targetCases: number;
+  actualCases: number;
+  achievementPct: number | null;
+  salesBilledKes: number;
+  collectionsKes: number;
+  collectionRate: number | null;
   activeMonthsCount: number;
   deliveryCount: number;
   collectionCount: number;

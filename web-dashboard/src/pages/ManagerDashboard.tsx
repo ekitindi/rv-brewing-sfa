@@ -616,18 +616,24 @@ export default function ManagerDashboard({ year, month }: PeriodProps) {
             <table className="w-full text-sm border-collapse">
               <thead>
                 <tr className="text-left border-b border-slate-200 text-xs text-slate-500">
-                  <th className="py-2">Distributor / Outlet</th>
-                  <th>Region</th>
-                  <th>Territory</th>
-                  <th className="text-right">Active Months</th>
-                  <th>Status</th>
-                  <th className="text-right">Details</th>
+                  <th className="py-2 pr-2 whitespace-nowrap">Distributor / Outlet</th>
+                  <th className="px-2 whitespace-nowrap">Region</th>
+                  <th className="px-2 whitespace-nowrap">Territory</th>
+                  <th className="px-2 text-right whitespace-nowrap">Target</th>
+                  <th className="px-2 text-right whitespace-nowrap">Actual</th>
+                  <th className="px-2 text-right whitespace-nowrap">Ach %</th>
+                  <th className="px-2 text-right whitespace-nowrap">Billed (KES)</th>
+                  <th className="px-2 text-right whitespace-nowrap">Collected (KES)</th>
+                  <th className="px-2 text-right whitespace-nowrap">Col Rate</th>
+                  <th className="px-2 text-right whitespace-nowrap">Active Months</th>
+                  <th className="px-2 whitespace-nowrap">Status</th>
+                  <th className="pl-2 text-right whitespace-nowrap">Details</th>
                 </tr>
               </thead>
               <tbody>
                 {visibleChurn.slice(0, 50).map((r) => (
                   <tr key={r.outletId} className="border-b border-slate-100">
-                    <td className="py-2 font-medium text-slate-900">
+                    <td className="py-2 pr-2 font-medium text-slate-900">
                       <Link
                         to={`/distributor/${r.outletId}`}
                         className="hover:text-amber-700 hover:underline"
@@ -635,13 +641,23 @@ export default function ManagerDashboard({ year, month }: PeriodProps) {
                         {r.outletName}
                       </Link>
                     </td>
-                    <td>{r.region}</td>
-                    <td>{r.territory}</td>
-                    <td className="text-right">{r.activeMonthsCount} / 3</td>
-                    <td>
+                    <td className="px-2 whitespace-nowrap">{r.region}</td>
+                    <td className="px-2 whitespace-nowrap">{r.territory}</td>
+                    <td className="px-2 text-right whitespace-nowrap">{r.targetCases.toLocaleString()}</td>
+                    <td className="px-2 text-right font-medium whitespace-nowrap">{r.actualCases.toLocaleString()}</td>
+                    <td className="px-2 text-right font-semibold whitespace-nowrap">{fmtPct(r.achievementPct)}</td>
+                    <td className="px-2 text-right whitespace-nowrap">
+                      {r.salesBilledKes > 0 ? `KES ${r.salesBilledKes.toLocaleString()}` : "—"}
+                    </td>
+                    <td className="px-2 text-right whitespace-nowrap">
+                      {r.collectionsKes > 0 ? `KES ${r.collectionsKes.toLocaleString()}` : "—"}
+                    </td>
+                    <td className="px-2 text-right font-semibold whitespace-nowrap">{fmtPct(r.collectionRate)}</td>
+                    <td className="px-2 text-right whitespace-nowrap">{r.activeMonthsCount} / 3</td>
+                    <td className="px-2 whitespace-nowrap">
                       <ActivityStatusBadge status={r.activityStatus} />
                     </td>
-                    <td className="text-right whitespace-nowrap">
+                    <td className="pl-2 text-right whitespace-nowrap">
                       <Link
                         to={`/distributor/${r.outletId}`}
                         className="text-xs font-medium text-amber-700 hover:underline"
@@ -653,7 +669,7 @@ export default function ManagerDashboard({ year, month }: PeriodProps) {
                 ))}
                 {visibleChurn.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="py-6 text-center text-slate-500">
+                    <td colSpan={12} className="py-6 text-center text-slate-500">
                       No distributors match the selected filter.
                     </td>
                   </tr>

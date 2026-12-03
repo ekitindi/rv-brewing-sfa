@@ -1,8 +1,9 @@
-import { ReactNode } from "react";
+import { ReactNode, useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { useSync } from "../context/SyncContext";
-import type { UserRole } from "../types/sfa";
+import { apiDownload, apiFetch, exportCsv } from "../lib/api";
+import type { AchievementResponse, UserRole } from "../types/sfa";
 
 interface LayoutProps {
   year: number;
@@ -71,10 +72,18 @@ export default function Layout({
   const { user, logout } = useAuth();
   const { status: syncStatus } = useSync();
   const navigate = useNavigate();
+  const [exporting, setExporting] = useState<"csv" | "xlsx" | "pptx" | null>(null);
+  const [exportStatus, setExportStatus] = useState<{
+    kind: "success" | "error";
+    text: string;
+  } | null>(null);
 
   const visibleNav = user
     ? NAV_ITEMS.filter((item) => item.roles.includes(user.role))
     : [];
+  const canExportOffice = user
+    ? ["csuite", "national_manager", "admin"].includes(user.role)
+    : false;
 
   const currentYear = new Date().getUTCFullYear();
   const yearSet = new Set<number>([currentYear - 1, currentYear, year, ...availableYears]);
@@ -83,6 +92,73 @@ export default function Layout({
   async function handleLogout() {
     await logout();
     navigate("/login");
+  }
+
+  async function handleCsvExport() {
+    setExportStatus(null);
+    setExporting("csv");
+    try {
+      const data = await apiFetch<AchievementResponse>(
+        `/reports/achievement?year=${year}&month=${month}`
+      );
+      exportCsv(
+        `rv-brewing-achievement-${year}-${String(month).padStart(2, "0")}.csv`,
+        [
+          "Rep",
+          "Region",
+          "Territory",
+          "Target (Cases)",
+          "Actual (Cases)",
+          "Achievement %",
+          "Collection Rate %",
+        ],
+        data.rows.map((r) => [
+          r.repName ?? "",
+          r.region ?? "",
+          r.territory ?? "",
+          r.salesTarget,
+          r.salesActual,
+          r.achievementPct !== null ? (r.achievementPct * 100).toFixed(1) : "",
+          r.collectionRate !== null ? (r.collectionRate * 100).toFixed(1) : "",
+        ])
+      );
+      setExportStatus({
+        kind: "success",
+        text: `Downloaded CSV report for ${year}-${String(month).padStart(2, "0")}.`,
+      });
+    } catch (err) {
+      setExportStatus({
+        kind: "error",
+        text: err instanceof Error ? err.message : "Failed to export CSV.",
+      });
+    } finally {
+      setExporting(null);
+    }
+  }
+
+  async function handlePythonExport(format: "xlsx" | "pptx") {
+    setExportStatus(null);
+    setExporting(format);
+    try {
+      await apiDownload(
+        `/reports/export/${format}?year=${year}&month=${month}`,
+        `Sales_Report_${year}_${month}.${format}`
+      );
+      setExportStatus({
+        kind: "success",
+        text: `Downloaded ${format.toUpperCase()} report for ${year}-${String(month).padStart(2, "0")}.`,
+      });
+    } catch (err) {
+      setExportStatus({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : `Failed to export ${format.toUpperCase()}.`,
+      });
+    } finally {
+      setExporting(null);
+    }
   }
 
   return (
@@ -164,96 +240,161 @@ export default function Layout({
       </aside>
 
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="no-print bg-white border-b border-slate-200 px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="text-sm font-medium text-slate-600">
-              Reporting Period:{" "}
-              <span className="text-slate-900 font-semibold">
-                {MONTH_NAMES[month - 1]} {year}
-              </span>
+        <header className="no-print sticky top-0 z-30 bg-white border-b border-slate-200 shadow-sm">
+          <div className="px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="text-sm font-medium text-slate-600">
+                Reporting Period:{" "}
+                <span className="text-slate-900 font-semibold">
+                  {MONTH_NAMES[month - 1]} {year}
+                </span>
+              </div>
+
+              {syncStatus && (
+                <span
+                  title={
+                    syncStatus.lastError
+                      ? `Excel sync error: ${syncStatus.lastError}`
+                      : syncStatus.lastSyncedAt
+                      ? `Workbook last synced ${new Date(syncStatus.lastSyncedAt).toLocaleString()}`
+                      : "Live Excel Sync"
+                  }
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border ${
+                    syncStatus.syncing
+                      ? "bg-amber-50 text-amber-800 border-amber-200"
+                      : syncStatus.lastError
+                      ? "bg-red-50 text-red-700 border-red-200"
+                      : syncStatus.watching
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      : "bg-slate-100 text-slate-600 border-slate-200"
+                  }`}
+                >
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      syncStatus.syncing
+                        ? "bg-amber-500 animate-pulse"
+                        : syncStatus.lastError
+                        ? "bg-red-500"
+                        : syncStatus.watching
+                        ? "bg-emerald-500"
+                        : "bg-slate-400"
+                    }`}
+                  />
+                  {syncStatus.syncing
+                    ? "Syncing workbook..."
+                    : syncStatus.lastError
+                    ? "Sync error"
+                    : syncStatus.watching
+                    ? `Live Excel Sync${
+                        syncStatus.lastSyncedAt
+                          ? ` • ${new Date(syncStatus.lastSyncedAt).toLocaleTimeString([], {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                              second: "2-digit",
+                            })}`
+                          : ""
+                      }`
+                    : "Auto-sync off"}
+                </span>
+              )}
             </div>
 
-            {syncStatus && (
-              <span
-                title={
-                  syncStatus.lastError
-                    ? `Excel sync error: ${syncStatus.lastError}`
-                    : syncStatus.lastSyncedAt
-                    ? `Workbook last synced ${new Date(syncStatus.lastSyncedAt).toLocaleString()}`
-                    : "Live Excel Sync"
-                }
-                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border ${
-                  syncStatus.syncing
-                    ? "bg-amber-50 text-amber-800 border-amber-200"
-                    : syncStatus.lastError
-                    ? "bg-red-50 text-red-700 border-red-200"
-                    : syncStatus.watching
-                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                    : "bg-slate-100 text-slate-600 border-slate-200"
-                }`}
+            <div className="flex items-center gap-2">
+              <label className="text-xs text-slate-500" htmlFor="period-month">
+                Month
+              </label>
+              <select
+                id="period-month"
+                value={month}
+                onChange={(e) => onChangePeriod(year, Number(e.target.value))}
+                className="border border-slate-300 rounded px-2.5 py-1 text-sm bg-white"
               >
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    syncStatus.syncing
-                      ? "bg-amber-500 animate-pulse"
-                      : syncStatus.lastError
-                      ? "bg-red-500"
-                      : syncStatus.watching
-                      ? "bg-emerald-500"
-                      : "bg-slate-400"
-                  }`}
-                />
-                {syncStatus.syncing
-                  ? "Syncing workbook..."
-                  : syncStatus.lastError
-                  ? "Sync error"
-                  : syncStatus.watching
-                  ? `Live Excel Sync${
-                      syncStatus.lastSyncedAt
-                        ? ` • ${new Date(syncStatus.lastSyncedAt).toLocaleTimeString([], {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                            second: "2-digit",
-                          })}`
-                        : ""
-                    }`
-                  : "Auto-sync off"}
-              </span>
-            )}
+                {MONTH_NAMES.map((name, idx) => (
+                  <option key={name} value={idx + 1}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+
+              <label className="text-xs text-slate-500 ml-2" htmlFor="period-year">
+                Year
+              </label>
+              <select
+                id="period-year"
+                value={year}
+                onChange={(e) => onChangePeriod(Number(e.target.value), month)}
+                className="border border-slate-300 rounded px-2.5 py-1 text-sm bg-white"
+              >
+                {yearOptions.map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <label className="text-xs text-slate-500" htmlFor="period-month">
-              Month
-            </label>
-            <select
-              id="period-month"
-              value={month}
-              onChange={(e) => onChangePeriod(year, Number(e.target.value))}
-              className="border border-slate-300 rounded px-2.5 py-1 text-sm bg-white"
-            >
-              {MONTH_NAMES.map((name, idx) => (
-                <option key={name} value={idx + 1}>
-                  {name}
-                </option>
-              ))}
-            </select>
+          <div className="px-6 py-2 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs">
+              {exportStatus ? (
+                <span
+                  className={`inline-flex items-center gap-2 px-2.5 py-0.5 rounded border ${
+                    exportStatus.kind === "error"
+                      ? "bg-red-50 text-red-700 border-red-200"
+                      : "bg-emerald-50 text-emerald-800 border-emerald-200"
+                  }`}
+                >
+                  <span>{exportStatus.text}</span>
+                  <button
+                    type="button"
+                    onClick={() => setExportStatus(null)}
+                    className="font-semibold underline"
+                  >
+                    Dismiss
+                  </button>
+                </span>
+              ) : (
+                <span className="font-medium text-slate-500">Exports &amp; Print</span>
+              )}
+            </div>
 
-            <label className="text-xs text-slate-500 ml-2" htmlFor="period-year">
-              Year
-            </label>
-            <select
-              id="period-year"
-              value={year}
-              onChange={(e) => onChangePeriod(Number(e.target.value), month)}
-              className="border border-slate-300 rounded px-2.5 py-1 text-sm bg-white"
-            >
-              {yearOptions.map((y) => (
-                <option key={y} value={y}>
-                  {y}
-                </option>
-              ))}
-            </select>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={exporting !== null}
+                onClick={() => void handleCsvExport()}
+                className="px-3 py-1 text-xs font-medium rounded border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 disabled:opacity-50"
+              >
+                {exporting === "csv" ? "Preparing CSV..." : "Download CSV"}
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="px-3 py-1 text-xs font-medium rounded border border-slate-300 bg-white hover:bg-slate-100 text-slate-700"
+              >
+                Print / Save PDF
+              </button>
+              {canExportOffice && (
+                <>
+                  <button
+                    type="button"
+                    disabled={exporting !== null}
+                    onClick={() => void handlePythonExport("xlsx")}
+                    className="px-3 py-1 text-xs font-medium rounded bg-slate-800 hover:bg-slate-900 text-white disabled:opacity-50"
+                  >
+                    {exporting === "xlsx" ? "Generating XLSX..." : "Export XLSX"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={exporting !== null}
+                    onClick={() => void handlePythonExport("pptx")}
+                    className="px-3 py-1 text-xs font-medium rounded bg-amber-600 hover:bg-amber-700 text-white disabled:opacity-50"
+                  >
+                    {exporting === "pptx" ? "Generating PPTX..." : "Export PPTX"}
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         </header>
 

@@ -19,7 +19,7 @@ import PerformanceKpiStrip, {
 import RegionalComparisonTable from "../components/RegionalComparisonTable";
 import VolumeTrendsCard from "../components/VolumeTrendsCard";
 import { useSync } from "../context/SyncContext";
-import { apiDownload, apiFetch, exportCsv } from "../lib/api";
+import { apiFetch } from "../lib/api";
 import type {
   AchievementResponse,
   ChurnResponse,
@@ -51,8 +51,6 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
   const [selectedRegion, setSelectedRegion] = useState<string | null>(null);
   const [hoveredRegion, setHoveredRegion] = useState<string | null>(null);
   const [churnFilter, setChurnFilter] = useState<DistributorActivityStatus | "all">("all");
-  const [exporting, setExporting] = useState<"xlsx" | "pptx" | null>(null);
-  const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -103,51 +101,6 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
       active = false;
     };
   }, [year, month, selectedRegion, dataVersion]);
-
-  async function handlePythonExport(format: "xlsx" | "pptx") {
-    setExportStatus(null);
-    setExporting(format);
-    try {
-      await apiDownload(
-        `/reports/export/${format}?year=${year}&month=${month}`,
-        `Sales_Report_${year}_${month}.${format}`
-      );
-      setExportStatus(
-        `Downloaded ${format.toUpperCase()} report for ${year}-${String(month).padStart(2, "0")}.`
-      );
-    } catch (err) {
-      setExportStatus(
-        err instanceof Error ? err.message : `Failed to export ${format.toUpperCase()}.`
-      );
-    } finally {
-      setExporting(null);
-    }
-  }
-
-  function handleCsvExport() {
-    const rows = achievement?.rows ?? [];
-    exportCsv(
-      `rv-brewing-achievement-${year}-${String(month).padStart(2, "0")}.csv`,
-      [
-        "Rep",
-        "Region",
-        "Territory",
-        "Target (Cases)",
-        "Actual (Cases)",
-        "Achievement %",
-        "Collection Rate %",
-      ],
-      rows.map((r) => [
-        r.repName ?? "",
-        r.region ?? "",
-        r.territory ?? "",
-        r.salesTarget,
-        r.salesActual,
-        r.achievementPct !== null ? (r.achievementPct * 100).toFixed(1) : "",
-        r.collectionRate !== null ? (r.collectionRate * 100).toFixed(1) : "",
-      ])
-    );
-  }
 
   if (loading) {
     return <div className="text-sm text-slate-600">Loading executive dashboard...</div>;
@@ -219,62 +172,14 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">
-            Global &amp; Executive Overview
-          </h1>
-          <p className="text-sm text-slate-500">
-            Hover or click any region on the map to update MTD, QTD, YTD, MoM, and Collections KPIs
-          </p>
-        </div>
-
-        <div className="no-print flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={handleCsvExport}
-            className="px-3 py-1.5 text-xs font-medium rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-700"
-          >
-            Download CSV
-          </button>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="px-3 py-1.5 text-xs font-medium rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-700"
-          >
-            Print / Save PDF
-          </button>
-          <button
-            type="button"
-            disabled={exporting !== null}
-            onClick={() => void handlePythonExport("xlsx")}
-            className="px-3 py-1.5 text-xs font-medium rounded bg-slate-800 hover:bg-slate-900 text-white disabled:opacity-50"
-          >
-            {exporting === "xlsx" ? "Generating XLSX..." : "Export XLSX"}
-          </button>
-          <button
-            type="button"
-            disabled={exporting !== null}
-            onClick={() => void handlePythonExport("pptx")}
-            className="px-3 py-1.5 text-xs font-medium rounded bg-amber-600 hover:bg-amber-700 text-white disabled:opacity-50"
-          >
-            {exporting === "pptx" ? "Generating PPTX..." : "Export PPTX"}
-          </button>
-        </div>
+      <div>
+        <h1 className="text-2xl font-bold text-slate-900">
+          Global &amp; Executive Overview
+        </h1>
+        <p className="text-sm text-slate-500">
+          Hover or click any region on the map to update MTD, QTD, YTD, MoM, and Collections KPIs
+        </p>
       </div>
-
-      {exportStatus && (
-        <div className="no-print bg-amber-50 border border-amber-200 text-amber-900 text-sm rounded p-3 flex items-center justify-between">
-          <span>{exportStatus}</span>
-          <button
-            type="button"
-            onClick={() => setExportStatus(null)}
-            className="text-xs font-semibold underline ml-4"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
 
       {stripData && <PerformanceKpiStrip data={stripData} />}
 
@@ -485,18 +390,24 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
         <table className="w-full text-sm border-collapse">
           <thead>
             <tr className="text-left border-b border-slate-200 text-xs text-slate-500">
-              <th className="py-2">Distributor / Outlet</th>
-              <th>Region</th>
-              <th>Territory</th>
-              <th className="text-right">Active Months</th>
-              <th>Status</th>
-              <th className="text-right">Details</th>
+              <th className="py-2 pr-2 whitespace-nowrap">Distributor / Outlet</th>
+              <th className="px-2 whitespace-nowrap">Region</th>
+              <th className="px-2 whitespace-nowrap">Territory</th>
+              <th className="px-2 text-right whitespace-nowrap">Target</th>
+              <th className="px-2 text-right whitespace-nowrap">Actual</th>
+              <th className="px-2 text-right whitespace-nowrap">Ach %</th>
+              <th className="px-2 text-right whitespace-nowrap">Billed (KES)</th>
+              <th className="px-2 text-right whitespace-nowrap">Collected (KES)</th>
+              <th className="px-2 text-right whitespace-nowrap">Col Rate</th>
+              <th className="px-2 text-right whitespace-nowrap">Active Months</th>
+              <th className="px-2 whitespace-nowrap">Status</th>
+              <th className="pl-2 text-right whitespace-nowrap">Details</th>
             </tr>
           </thead>
           <tbody>
             {visibleChurn.slice(0, 50).map((r) => (
               <tr key={r.outletId} className="border-b border-slate-100">
-                <td className="py-2 font-medium text-slate-900">
+                <td className="py-2 pr-2 font-medium text-slate-900">
                   <Link
                     to={`/distributor/${r.outletId}`}
                     className="hover:text-amber-700 hover:underline"
@@ -504,13 +415,23 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
                     {r.outletName}
                   </Link>
                 </td>
-                <td>{r.region}</td>
-                <td>{r.territory}</td>
-                <td className="text-right">{r.activeMonthsCount} / 3</td>
-                <td>
+                <td className="px-2 whitespace-nowrap">{r.region}</td>
+                <td className="px-2 whitespace-nowrap">{r.territory}</td>
+                <td className="px-2 text-right whitespace-nowrap">{r.targetCases.toLocaleString()}</td>
+                <td className="px-2 text-right font-medium whitespace-nowrap">{r.actualCases.toLocaleString()}</td>
+                <td className="px-2 text-right font-semibold whitespace-nowrap">{fmtPct(r.achievementPct)}</td>
+                <td className="px-2 text-right whitespace-nowrap">
+                  {r.salesBilledKes > 0 ? `KES ${r.salesBilledKes.toLocaleString()}` : "—"}
+                </td>
+                <td className="px-2 text-right whitespace-nowrap">
+                  {r.collectionsKes > 0 ? `KES ${r.collectionsKes.toLocaleString()}` : "—"}
+                </td>
+                <td className="px-2 text-right font-semibold whitespace-nowrap">{fmtPct(r.collectionRate)}</td>
+                <td className="px-2 text-right whitespace-nowrap">{r.activeMonthsCount} / 3</td>
+                <td className="px-2 whitespace-nowrap">
                   <ActivityStatusBadge status={r.activityStatus} />
                 </td>
-                <td className="text-right whitespace-nowrap">
+                <td className="pl-2 text-right whitespace-nowrap">
                   <Link
                     to={`/distributor/${r.outletId}`}
                     className="text-xs font-medium text-amber-700 hover:underline"
@@ -522,7 +443,7 @@ export default function ExecutiveDashboard({ year, month }: PeriodProps) {
             ))}
             {visibleChurn.length === 0 && (
               <tr>
-                <td colSpan={6} className="py-6 text-center text-slate-500">
+                <td colSpan={12} className="py-6 text-center text-slate-500">
                   No distributors match the selected filter.
                 </td>
               </tr>

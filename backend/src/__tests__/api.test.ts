@@ -1522,6 +1522,9 @@ describe("Phase 1 API endpoints", () => {
             { year: 2026, month: 10, target: 1000, actual: 900 },
             { year: 2026, month: 11, target: 1000, actual: 1155 },
           ],
+          distributorMonthlySummary: [
+            { salesBilled: "200000", collectionsReceived: "180000" },
+          ],
           deliveries: [],
           collections: [],
         },
@@ -1534,6 +1537,12 @@ describe("Phase 1 API endpoints", () => {
       expect(churnRes.status).toBe(200);
       expect(churnRes.body.rows).toHaveLength(1);
       expect(churnRes.body.rows[0].activityStatus).toBe("active");
+      expect(churnRes.body.rows[0].targetCases).toBe(1000);
+      expect(churnRes.body.rows[0].actualCases).toBe(1155);
+      expect(churnRes.body.rows[0].achievementPct).toBeCloseTo(1.155);
+      expect(churnRes.body.rows[0].salesBilledKes).toBe(200000);
+      expect(churnRes.body.rows[0].collectionsKes).toBe(180000);
+      expect(churnRes.body.rows[0].collectionRate).toBeCloseTo(0.9);
       expect(mockPrisma.outlet.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: expect.objectContaining({

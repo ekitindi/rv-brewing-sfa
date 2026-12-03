@@ -1484,6 +1484,10 @@ reportsRouter.get(
           where: { OR: windowMonths },
           select: { year: true, month: true, target: true, actual: true },
         },
+        distributorMonthlySummary: {
+          where: { year, month },
+          select: { salesBilled: true, collectionsReceived: true },
+        },
         deliveries: {
           where: { deliveryDatetime: { gte: windowStart, lte: windowEnd } },
           select: { deliveryDatetime: true },
@@ -1498,9 +1502,15 @@ reportsRouter.get(
 
     const rows = outlets.map((o) => {
       const activeMonths = new Set<string>();
+      let targetCases = 0;
+      let actualCases = 0;
       for (const dp of o.dealerMonthlyPerformances) {
         if (Number(dp.actual) > 0) {
           activeMonths.add(`${dp.year}-${dp.month}`);
+        }
+        if (dp.year === year && dp.month === month) {
+          targetCases += Number(dp.target);
+          actualCases += Number(dp.actual);
         }
       }
       for (const d of o.deliveries) {
@@ -1511,6 +1521,15 @@ reportsRouter.get(
         const dt = c.collectionDatetime;
         activeMonths.add(`${dt.getUTCFullYear()}-${dt.getUTCMonth() + 1}`);
       }
+
+      const achievementPct = targetCases > 0 ? actualCases / targetCases : null;
+      let salesBilledKes = 0;
+      let collectionsKes = 0;
+      for (const dc of o.distributorMonthlySummary ?? []) {
+        salesBilledKes += Number(dc.salesBilled);
+        collectionsKes += Number(dc.collectionsReceived);
+      }
+      const collectionRate = salesBilledKes > 0 ? collectionsKes / salesBilledKes : null;
 
       const activeMonthsCount = activeMonths.size;
       const activityStatus = classifyDistributorActivity(
@@ -1524,6 +1543,12 @@ reportsRouter.get(
         outletType: o.outletType,
         region: o.territory.region.name,
         territory: o.territory.name,
+        targetCases,
+        actualCases,
+        achievementPct,
+        salesBilledKes,
+        collectionsKes,
+        collectionRate,
         activeMonthsCount,
         deliveryCount:
           o.deliveries.length +
