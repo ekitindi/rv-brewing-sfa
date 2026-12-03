@@ -28,6 +28,9 @@ Guidance and operating rules for AI coding agents and developers working in `rv-
 3. **No Secrets in Git:**
    Never commit `.env`, `.env.local`, `*.env`, credentials, tokens, API keys, or private keys. Keep `.env.example` files strictly placeholder-only, and always inspect `git status` before staging and committing.
 
+4. **Clarify Before Acting:**
+   Always ask clarifying questions whenever requirements, scope, permissions, or edge cases are ambiguous before commencing on any task. Do not make unverified assumptions when a quick clarification would avoid rework.
+
 ---
 
 ## 2. Project Architecture & Layout
